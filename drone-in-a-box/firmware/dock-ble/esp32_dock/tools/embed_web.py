@@ -12,10 +12,8 @@ import pathlib
 import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
-# Стенд лежит рядом с репозиторием коллеги: SSS/dock-ble/esp32_dock и
-# SSS/drone-in-a-box.
-page = root.parent.parent / "drone-in-a-box" / "firmware" / "drone_box" / \
-    "components" / "webserver" / "index.html"
+# Стенд лежит в firmware/dock-ble/esp32_dock, рядом с firmware/drone_box.
+page = root.parent.parent / "drone_box" / "components" / "webserver" / "index.html"
 
 if not page.exists():
     sys.exit(f"нет страницы {page}")

@@ -2,7 +2,7 @@
 # attach_console.sh -- ждёт, пока приложение можно запустить, и присоединяется
 # к его stdout, чтобы видеть трассировку BLE-адаптера прямо с телефона.
 #
-#   bash /Users/bogdangarmash/Documents/SSS/dock-ble/tools/attach_console.sh
+#   bash firmware/dock-ble/tools/attach_console.sh
 #
 # Установка через devicectl сбрасывает доверие бесплатного provisioning-профиля,
 # поэтому приложение сначала надо поставить и запустить из Xcode (cmd+R).

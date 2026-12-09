@@ -1,7 +1,7 @@
 # Bluetooth on the iPhone: what is impossible and what really works
 
 Checked on 3 November 2026. The sources are at the end. The claims about the
-repositories (`drone-in-a-box-app`, `dock-ble/esp32_dock`) were checked against the
+repositories (`drone-in-a-box-app`, `firmware/dock-ble/esp32_dock`) were checked against the
 code and on the live board.
 
 ## The short answer

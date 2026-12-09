@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pagePath = join(here, '../../../drone-in-a-box/firmware/drone_box/components/webserver/index.html');
+const pagePath = join(here, '../../../drone_box/components/webserver/index.html');
 const page = readFileSync(pagePath, 'utf8');
 
 // Вытаскиваем из страницы ровно те функции, которые подписывают команду.

@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
 # bluefy-check.sh -- проверка готовности к управлению доком с iPhone через Bluefy.
 #
-#   bash /Users/bogdangarmash/Documents/SSS/dock-ble/tools/bluefy-check.sh
+#   DOCK_KEY=<64 hex> bash firmware/dock-ble/tools/bluefy-check.sh
+#
+# DOCK_KEY is the key the board prints at boot. It is read from the environment and
+# must never be committed. DOCKER and CA_DESKTOP can be overridden the same way.
 #
 # Ничего не меняет: только читает состояние и печатает, что вводить на телефоне.
 
 set -u
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOCK_BLE="$(cd "$HERE/.." && pwd)"
+
 PORT="/dev/cu.usbserial-0001"
-DOCKER="/Users/bogdangarmash/Documents/SSS/drone-in-a-box-app/docker"
-CA_DESKTOP="/Users/bogdangarmash/Desktop/dock-ca.crt"
-CA_DOCK="/Users/bogdangarmash/Documents/SSS/dock-ble/esp32_dock/tls/ca.crt"
+# The app repo (drone-in-a-box-app) is a separate repository; point DOCKER at its docker/ folder.
+DOCKER="${DOCKER:-$DOCK_BLE/../../../drone-in-a-box-app/docker}"
+CA_DESKTOP="${CA_DESKTOP:-$HOME/Desktop/dock-ca.crt}"
+CA_DOCK="$DOCK_BLE/esp32_dock/tls/ca.crt"
 CA_STAND="$DOCKER/tls/ca.crt"
-KEY="bfc7c8149e0d3acc90f55c8803a615bd67f0ec3ddd7cb6d936858a69a249bc92"
+KEY="${DOCK_KEY:-<DOCK_KEY: 64 hex, printed by the board at boot>}"
 
 IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo "")
 URL_HTTPS="https://$IP:8443/"
@@ -76,5 +83,5 @@ echo "   Нажатие открывает окно выдачи ключа на
 echo "   для варианта 'взять ключ по сети'; с вставленным ключом (п.6) не нужна."
 echo
 echo "== 6. Лог платы (проверить, что команды дошли) =="
-echo "   python3 /Users/bogdangarmash/Documents/SSS/dock-ble/esp32_dock/tools/capture_log.py --selftest"
+echo "   python3 $DOCK_BLE/esp32_dock/tools/capture_log.py --selftest"
 echo "   ждать: BLE:   e -> ..."

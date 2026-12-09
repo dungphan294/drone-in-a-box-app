@@ -9,8 +9,8 @@ The repositories next to this one:
 
 | folder | what it is |
 | --- | --- |
-| `../drone-in-a-box-app` | the application (Compose Multiplatform) plus the `docker/` stand |
-| `../drone-in-a-box` | the dock firmware (ESP-IDF, ESP32-S3) |
+| `drone-in-a-box-app` (separate repository) | the application (Compose Multiplatform) plus the `docker/` stand |
+| `../drone_box` | the dock firmware (ESP-IDF, ESP32-S3), in this repository |
 
 ---
 
@@ -412,7 +412,7 @@ One-time setup:
 
 ```bash
 # 1. the CA that signed the dock (or stand) certificate, installed on the phone
-cd dock-ble/esp32_dock
+cd firmware/dock-ble/esp32_dock
 cp tls/ca.crt ~/Desktop/dock-ca.crt
 ```
 
@@ -512,7 +512,7 @@ python3 esp32_dock/tools/capture_log.py --selftest   # wait for: BLE:   e -> ...
 ## 5. Flashing the ESP32
 
 ```bash
-cd dock-ble/esp32_dock
+cd firmware/dock-ble/esp32_dock
 
 # the page and the certificates go into the firmware
 # (the page is taken from the colleague's repository)
@@ -742,6 +742,6 @@ curl "http://localhost:8000/api/cmd?c=t"
 curl "http://localhost:8000/api/status"
 
 # the project's tests
-cd ../drone-in-a-box-app
+cd <path to your drone-in-a-box-app checkout>
 ./gradlew :wire:allTests :client:jvmTest :shared:jvmTest
 ```

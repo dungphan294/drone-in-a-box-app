@@ -6,7 +6,7 @@
 # и приложение будет подписано, затем ставит его на подключённый iPhone
 # через devicectl и запускает.
 #
-#   bash /Users/bogdangarmash/Documents/SSS/dock-ble/tools/wait_and_install.sh
+#   bash firmware/dock-ble/tools/wait_and_install.sh
 #
 # Останавливается, если за 15 минут сборка не появилась.
 
