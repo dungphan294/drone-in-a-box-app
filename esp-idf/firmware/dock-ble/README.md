@@ -9,7 +9,7 @@ The repositories next to this one:
 
 | folder | what it is |
 | --- | --- |
-| `drone-in-a-box-app` (separate repository) | the application (Compose Multiplatform) plus the `docker/` stand |
+| `../../../kmp` | the application (Compose Multiplatform) plus the `docker/` stand |
 | `../drone_box` | the dock firmware (ESP-IDF, ESP32-S3), in this repository |
 
 ---
@@ -41,8 +41,8 @@ The protocol is fixed in three places, and all three agree:
 
 | what | where |
 | --- | --- |
-| UUIDs and frame layout | `drone-in-a-box-app/wire/.../DockGatt.kt` |
-| canonical form and HMAC | `drone-in-a-box-app/wire/.../DockCrypto.kt` |
+| UUIDs and frame layout | `kmp/wire/.../DockGatt.kt` |
+| canonical form and HMAC | `kmp/wire/.../DockCrypto.kt` |
 | the receiving side on the dock | `drone-in-a-box/firmware/drone_box/components/ble_link/ble_link.c` |
 
 The test vectors that tie them together live in

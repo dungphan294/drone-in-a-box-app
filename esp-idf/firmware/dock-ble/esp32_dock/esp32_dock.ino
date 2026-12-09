@@ -6,8 +6,8 @@
  * работают с ним без правок приложения.
  *
  * Протокол взят из исходников, а не по памяти:
- *   - UUID и раскладка кадра:  drone-in-a-box-app/wire/.../DockGatt.kt
- *   - каноническая форма/HMAC:  drone-in-a-box-app/wire/.../DockCrypto.kt
+ *   - UUID и раскладка кадра:  kmp/wire/.../DockGatt.kt
+ *   - каноническая форма/HMAC:  kmp/wire/.../DockCrypto.kt
  *   - приём на стороне дока:    drone-in-a-box/firmware/.../ble_link.c
  *
  * Отличия от настоящей прошивки (осознанные, оба перечислены в README):

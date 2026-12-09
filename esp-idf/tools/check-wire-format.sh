@@ -7,7 +7,7 @@
 #   firmware/.../webserver/index.html              (JavaScript, the setup page)
 #
 # The app lives in the sibling kmp/ directory of this repository. If the firmware
-# is checked out on its own, this also looks for ./app and ../box-app/app; set
+# is checked out on its own, this also looks for ./app; set
 # DOCK_APP_ROOT to point somewhere else. Without it, the Kotlin checks skip rather than fail, so a
 # firmware-only checkout still passes -- but then nothing is holding the app
 # to these vectors, which is the whole point, so the skip says so.
@@ -49,7 +49,7 @@ PY_CLI="firmware/drone_box/tools/dock_cli.py"
 
 APP_ROOT="${DOCK_APP_ROOT:-}"
 if [ -z "$APP_ROOT" ]; then
-    for candidate in "$ROOT/../kmp" "$ROOT/app" "$ROOT/../box-app/app"; do
+    for candidate in "$ROOT/../kmp" "$ROOT/app"; do
         if [ -d "$candidate/wire" ]; then APP_ROOT=$(cd "$candidate" && pwd); break; fi
     done
 fi

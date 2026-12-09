@@ -3,8 +3,8 @@
 BLE-клиент дока drone-in-a-box для macOS.
 
 Протокол взят не «по памяти», а из исходников:
-  - UUID и раскладка кадра:  drone-in-a-box-app/wire/.../DockGatt.kt
-  - каноническая форма и HMAC: drone-in-a-box-app/wire/.../DockCrypto.kt
+  - UUID и раскладка кадра:  kmp/wire/.../DockGatt.kt
+  - каноническая форма и HMAC: kmp/wire/.../DockCrypto.kt
   - приём на стороне дока:    drone-in-a-box/firmware/drone_box/components/ble_link/ble_link.c
 Все три описания совпадают, и это проверяется командой `selftest` по векторам
 из wire/src/commonTest/.../DockCryptoTest.kt.

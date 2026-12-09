@@ -19,23 +19,23 @@ firmware/                  ESP32-S3 firmware
 tools/                     signing and frame checks shared with the app
 ```
 
-## Related repositories
+## Related folders
 
-| repository | what it is |
+| folder | what it is |
 | --- | --- |
-| [drone-in-a-box-app](https://github.com/dungphan294/drone-in-a-box-app) | the application (Compose Multiplatform) and the `docker/` stand |
-| `dock-ble` | the Bluetooth side: the Arduino dock firmware, the protocol spec, a command line client and the frame checks |
+| `../kmp` | the application (Compose Multiplatform), in the same repository |
+| `firmware/dock-ble` | the Bluetooth side: the Arduino dock firmware, the protocol spec, a command line client and the frame checks |
 
 The wire format is fixed in three places, and all three agree:
 
 | what | where |
 | --- | --- |
-| UUIDs and frame layout | `drone-in-a-box-app/wire/.../DockGatt.kt` |
-| canonical form and HMAC | `drone-in-a-box-app/wire/.../DockCrypto.kt` |
+| UUIDs and frame layout | `kmp/wire/.../DockGatt.kt` |
+| canonical form and HMAC | `kmp/wire/.../DockCrypto.kt` |
 | the receiving side on the dock | `firmware/drone_box/components/ble_link/ble_link.c` |
 
 The test vectors that tie them together live in
-`drone-in-a-box-app/wire/src/commonTest/.../DockCryptoTest.kt`.
+`kmp/wire/src/commonTest/.../DockCryptoTest.kt`.
 
 ## Documentation
 
