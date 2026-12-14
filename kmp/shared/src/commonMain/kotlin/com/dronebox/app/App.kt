@@ -17,9 +17,9 @@ private const val THEME_KEY = "theme"
 /**
  * The whole app, on every platform: a connect screen, then the remote.
  *
- * The key, when there is one, lives only in memory for the session. Storing
- * it belongs in the platform keystore, never in plain preferences -- see
- * README-dock-app.md.
+ * Over Wi-Fi the key, when there is one, lives only in memory for the
+ * session. Over Bluetooth it is kept per dock in the platform keystore
+ * (DockKeys), never in plain preferences -- see specs/002-ble-transport.
  *
  * `onDarkTheme` lets a platform match what Compose does not draw itself --
  * the status bar -- to the theme in use.
@@ -41,11 +41,16 @@ fun App(onDarkTheme: (Boolean) -> Unit = {}) {
         Surface(color = Dock.Bg, modifier = Modifier.fillMaxSize()) {
             val current = session
             if (current == null) {
-                ConnectScreen(host, key) { h, k ->
-                    host = h
-                    key = k
-                    session = DockSession(dockClient(k, h), h, signed = k.isNotEmpty(), parent = scope)
-                }
+                ConnectScreen(
+                    host, key,
+                    onConnect = { h, k ->
+                        host = h
+                        key = k
+                        session = DockSession(dockClient(k, h), h, signed = k.isNotEmpty(), parent = scope)
+                    },
+                    // Bluetooth is always signed: the dock has no unsigned BLE path.
+                    onLink = { link, name -> session = DockSession(link, name, signed = true, parent = scope) },
+                )
             } else {
                 DisposableEffect(current) { onDispose { current.close() } }
                 ControlScreen(

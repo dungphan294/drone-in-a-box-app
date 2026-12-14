@@ -25,6 +25,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Dock uses Bluetooth to pair with and control a drone-in-a-box controller nearby.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Dock needs your local network to reach the drone-in-a-box controller at 192.168.4.1 or dock.local.</string>
 	<key>UILaunchScreen</key>

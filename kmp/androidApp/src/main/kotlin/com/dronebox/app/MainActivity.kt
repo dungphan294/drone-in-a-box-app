@@ -1,5 +1,6 @@
 package com.dronebox.app
 
+import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -20,16 +21,18 @@ import androidx.activity.result.contract.ActivityResultContracts
  */
 class MainActivity : ComponentActivity() {
 
-    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        // Nothing to do either way: granted, the polls get through; refused,
-        // they time out and the app says it has lost contact.
+    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // Nothing to do either way. Refused local network: polls time out and
+        // the app says it lost contact. Refused Bluetooth: the Bluetooth pane
+        // says what to allow in the system settings.
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         initPrefs(this)
+        initDockKeys(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        requestLocalNetwork()
+        requestPermissions()
         setContent { App(onDarkTheme = ::matchSystemBars) }
     }
 
@@ -40,11 +43,21 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
-    /** The dock is only ever on the local network, so the app is useless without this. */
-    private fun requestLocalNetwork() {
-        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_SDK) return
-        if (checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) return
-        askLocalNetwork.launch(LOCAL_NETWORK)
+    /**
+     * The local network (the dock over Wi-Fi) and Bluetooth (the dock nearby):
+     * one of the two is how the app reaches the dock at all, so ask up front.
+     */
+    private fun requestPermissions() {
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK) add(LOCAL_NETWORK)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) askPermissions.launch(wanted.toTypedArray())
     }
 
     private companion object {

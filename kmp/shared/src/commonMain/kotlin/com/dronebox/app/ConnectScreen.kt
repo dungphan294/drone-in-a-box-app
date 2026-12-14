@@ -42,6 +42,16 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private const val TRANSPORT_KEY = "transport"
+
+/** A notice under a form: amber for a problem, green for good news. */
+@Composable
+internal fun ProblemNote(text: String, ok: Boolean = false) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Dock.Raised).padding(12.dp)) {
+        Text(text, color = if (ok) Dock.Ok else Dock.Warn, fontSize = 14.sp, lineHeight = 19.sp)
+    }
+}
+
 /** Where a dock is usually found, offered as one-tap choices. */
 private fun suggestions(): List<Pair<String, String>> = buildList {
     pageOrigin()?.let { add("This server" to it) }
@@ -65,7 +75,11 @@ fun ConnectScreen(
     initialHost: String,
     initialKey: String,
     onConnect: (host: String, key: String) -> Unit,
+    onLink: (link: DockLink, name: String) -> Unit = { _, _ -> },
 ) {
+    var kind by remember {
+        mutableStateOf(LinkKind.entries.firstOrNull { it.name == readPref(TRANSPORT_KEY) } ?: LinkKind.Wifi)
+    }
     var host by remember { mutableStateOf(initialHost) }
     var key by remember { mutableStateOf(initialKey) }
     var showKey by remember { mutableStateOf(initialKey.isNotBlank()) }
@@ -124,9 +138,29 @@ fun ConnectScreen(
                 Text("DRONE-IN-A-BOX", color = Dock.Dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
                 Text("Dock remote", color = Dock.Text, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Join the dock's Wi-Fi, \"drone-in-a-box\", or a network the dock has joined. Then connect.",
+                    if (kind == LinkKind.Wifi) {
+                        "Join the dock's Wi-Fi, \"drone-in-a-box\", or a network the dock has joined. Then connect."
+                    } else {
+                        "Talk to a dock nearby over Bluetooth. No Wi-Fi needed; your phone keeps its mobile data."
+                    },
                     color = Dock.Dim, fontSize = 15.sp, lineHeight = 21.sp,
                 )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (k in LinkKind.entries) {
+                    Chip(k.label, selected = kind == k) {
+                        kind = k
+                        problem = null
+                        writePref(TRANSPORT_KEY, k.name)
+                    }
+                }
+            }
+
+            if (kind == LinkKind.Bluetooth) {
+                BluetoothPane(onLink)
+                Spacer(Modifier.height(24.dp))
+                return@Column
             }
 
             Panel("Address") {
@@ -189,13 +223,7 @@ fun ConnectScreen(
                 }
             }
 
-            problem?.let {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Dock.Raised).padding(12.dp),
-                ) {
-                    Text(it, color = if (it.startsWith("Paired")) Dock.Ok else Dock.Warn, fontSize = 14.sp, lineHeight = 19.sp)
-                }
-            }
+            problem?.let { ProblemNote(it, ok = it.startsWith("Paired")) }
 
             ActionButton("Connect", onClick = ::connect, modifier = Modifier.fillMaxWidth().height(56.dp))
 

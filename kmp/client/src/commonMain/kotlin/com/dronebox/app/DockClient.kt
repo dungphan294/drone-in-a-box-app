@@ -88,6 +88,9 @@ data class DockNetwork(
 
 class DockUnauthorized(message: String) : Exception(message)
 
+/** How every transport decodes the dock's JSON: tolerant of fields this build does not know. */
+internal val dockJson = Json { ignoreUnknownKeys = true }
+
 /**
  * A non-401 refusal, carrying what the dock said. /api/scan answers 409 while
  * the actuator is moving, for instance, because a scan outlasts the dead-man.
@@ -139,7 +142,10 @@ class DockClient(
      * dock receives.
      */
     proxy: String? = null,
-) {
+) : DockLink {
+    override val kind: LinkKind get() = LinkKind.Wifi
+    override val canScan: Boolean get() = true
+
     private val dock = baseUrl(host)
     private val base = proxy?.let(::baseUrl) ?: dock
     private val viaProxy = proxy != null
@@ -204,7 +210,7 @@ class DockClient(
 
     private val http = run {
         val configure: HttpClientConfig<*>.() -> Unit = {
-            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+            install(ContentNegotiation) { json(dockJson) }
             install(HttpTimeout) { requestTimeoutMillis = 2_000 }
             if (viaProxy) defaultRequest { header(TARGET_HEADER, dock) }
         }
@@ -227,9 +233,9 @@ class DockClient(
 
     @Serializable private data class NonceResponse(val nonce: Long)
 
-    suspend fun status(): DockStatus = request(HttpMethod.Get, "/api/status", "", POLL_TIMEOUT_MS)
+    override suspend fun status(): DockStatus = request(HttpMethod.Get, "/api/status", "", POLL_TIMEOUT_MS)
 
-    suspend fun net(): DockNet = request(HttpMethod.Get, "/api/net", "", POLL_TIMEOUT_MS)
+    override suspend fun net(): DockNet = request(HttpMethod.Get, "/api/net", "", POLL_TIMEOUT_MS)
 
     /**
      * Ask the dock to sweep for networks. Takes several seconds, during which
@@ -237,7 +243,7 @@ class DockClient(
      * do not call it while the actuator runs: the dock answers 409 then,
      * because a scan outlasts the dead-man timeout.
      */
-    suspend fun scan(): List<DockNetwork> =
+    override suspend fun scan(): List<DockNetwork> =
         request<ScanResponse>(HttpMethod.Get, "/api/scan", "", SCAN_TIMEOUT_MS).networks
 
     @Serializable private data class ScanResponse(val networks: List<DockNetwork> = emptyList())
@@ -246,7 +252,7 @@ class DockClient(
      * Have the dock join a network. Credentials ride in the signed query, not
      * a body, because the signature covers the query and nothing else.
      */
-    suspend fun joinWifi(ssid: String, password: String) {
+    override suspend fun joinWifi(ssid: String, password: String) {
         val query = "ssid=" + ssid.encodeURLParameter() + "&password=" + password.encodeURLParameter()
         request<OkResponse>(HttpMethod.Post, "/api/wifi", query)
     }
@@ -270,9 +276,9 @@ class DockClient(
 
     @Serializable private data class PairResponse(val key: String)
 
-    fun close() = http.close()
+    override fun close() = http.close()
 
-    suspend fun send(command: Char): DockStatus {
+    override suspend fun send(command: Char): DockStatus {
         // Sign the query exactly as it goes on the wire: the firmware reads it
         // percent-encoded. '+' is the case that matters -- it encodes to %2B.
         val query = "c=" + command.toString().encodeURLParameter()

@@ -42,6 +42,9 @@ kotlin {
             implementation(libs.ktor.client.contentNegotiation)
             implementation(libs.ktor.serialization.json)
             implementation(libs.kotlinx.coroutinesCore)
+            // Bluetooth (spec 002). Published for every target, so common code
+            // compiles everywhere; only Android and iOS hand out a central.
+            implementation(libs.kable)
         }
         // Each platform gets its own engine, so `HttpClient {}` with no
         // explicit engine resolves to the right one everywhere.

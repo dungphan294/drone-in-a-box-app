@@ -38,28 +38,28 @@ drifts, its own tests fail — rather than the mismatch surfacing as a mysteriou
 The key is generated on the dock and never leaves except through the pairing
 window:
 
-1. Press `P` on the dock's serial console — the window opens for 60 s.
+1. Press BOOT on the dock, or `P` on its serial console. The window opens for 60 s.
 2. The app connects over BLE, bonds, and reads the pairing characteristic.
 3. The window closes on that first successful read.
 4. Store the key in the platform keystore — **never** in `SharedPreferences`
-   or `UserDefaults`.
+   or `UserDefaults`. The app does this per dock (`DockKeys`: Android
+   Keystore, iOS Keychain); see `specs/002-ble-transport`.
 
 `K` on the serial console prints the same key for bench testing; the pairing
 window is the path the product uses.
 
 ## Platform work still to do
 
-`DockBle` is an `expect class` with no `actual` yet. Beyond implementing it:
+The BLE transport is done: `BleDockLink` over Kable, for Android and iOS (see
+`specs/002-ble-transport`). Still open from this list:
 
 | Platform | Requirement | Why |
 | --- | --- | --- |
 | Android | network security config allowing cleartext to the dock | plain HTTP is blocked by default |
-| Android | `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT` | runtime permissions since Android 12 |
 | Android | `WifiNetworkSpecifier` | join the dock's AP from inside the app |
 | Android | `ConnectivityManager.bindProcessToNetwork()` | keep cellular alive for other apps |
 | iOS | `NSAllowsLocalNetworking` | ATS blocks plain HTTP |
 | iOS | `NSLocalNetworkUsageDescription` | iOS 14+ requires consent for local network access |
-| iOS | `NSBluetoothAlwaysUsageDescription` | required to use CoreBluetooth |
 | iOS | `NEHotspotConfiguration` | join the dock's AP from inside the app |
 
 These are platform policy, not bugs. They are the same class of obstacle as the

@@ -80,10 +80,12 @@ private fun ConnectionPanel(state: DockState, onDisconnect: () -> Unit) {
     val net = state.net
     Panel("Connection") {
         Column {
-            ReadoutRow("Address", state.host.substringAfter("://"))
+            ReadoutRow("Link", state.kind.label)
+            ReadoutRow(if (state.kind == LinkKind.Bluetooth) "Dock" else "Address", state.host.substringAfter("://"))
             ReadoutRow(
                 "Dock network",
                 when {
+                    state.kind == LinkKind.Bluetooth -> "not shown over Bluetooth"
                     net == null -> "–"
                     net.staJoined -> "${net.staIp} · dock.local"
                     else -> "AP only · ${net.apSsid}"
@@ -112,19 +114,27 @@ private fun WifiPanel(state: DockState, session: DockSession) {
                 "The dock's own access point stays up either way.",
             color = Dock.Dim, fontSize = 13.sp, lineHeight = 18.sp,
         )
-        ActionButton(
-            when {
-                state.scanning -> "Scanning…"
-                state.networks == null -> "Scan for networks"
-                else -> "Scan again"
-            },
-            onClick = session::scan,
-            primary = false,
-            enabled = !state.scanning,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (moving) {
-            Text("The dock will refuse to scan while a motor runs.", color = Dock.Warn, fontSize = 12.sp)
+        if (state.canScan) {
+            ActionButton(
+                when {
+                    state.scanning -> "Scanning…"
+                    state.networks == null -> "Scan for networks"
+                    else -> "Scan again"
+                },
+                onClick = session::scan,
+                primary = false,
+                enabled = !state.scanning,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (moving) {
+                Text("The dock will refuse to scan while a motor runs.", color = Dock.Warn, fontSize = 12.sp)
+            }
+        } else {
+            // The dock has no network scan over Bluetooth (spec 002, FR-13).
+            Text(
+                "Over Bluetooth the dock cannot list networks. Type the hotspot's name exactly.",
+                color = Dock.Faint, fontSize = 12.sp, lineHeight = 17.sp,
+            )
         }
 
         state.networks?.takeIf { it.isNotEmpty() }?.let { list ->

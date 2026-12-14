@@ -138,8 +138,10 @@ private fun TopBar(state: DockState, onSettings: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("Dock", color = Dock.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            // Which way the app reaches the dock, so nobody mistakes a
+            // Bluetooth session for Wi-Fi or the other way round (FR-3).
             Text(
-                state.host.substringAfter("://"),
+                "${state.kind.label} · ${state.host.substringAfter("://")}",
                 color = Dock.Dim, fontSize = 12.sp, fontFamily = Dock.Mono,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )

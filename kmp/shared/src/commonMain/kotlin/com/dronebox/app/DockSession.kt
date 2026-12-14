@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class LinkState {
     /** Polling has started and nothing has answered yet. */
@@ -23,8 +24,12 @@ enum class LinkState {
 }
 
 data class DockState(
+    /** An address over Wi-Fi; the dock's advertised name over Bluetooth. */
     val host: String,
     val signed: Boolean,
+    val kind: LinkKind = LinkKind.Wifi,
+    /** False over Bluetooth: the dock has no network scan there, only Join. */
+    val canScan: Boolean = true,
     val link: LinkState = LinkState.Connecting,
     val status: DockStatus? = null,
     val net: DockNet? = null,
@@ -52,7 +57,7 @@ data class DockState(
  * back.
  */
 class DockSession(
-    private val client: DockClient,
+    private val client: DockLink,
     host: String,
     signed: Boolean,
     parent: CoroutineScope,
@@ -62,7 +67,9 @@ class DockSession(
     // scans along with the poll, and a failure in one cannot cancel another.
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
 
-    private val _state = MutableStateFlow(DockState(host = host, signed = signed))
+    private val _state = MutableStateFlow(
+        DockState(host = host, signed = signed, kind = client.kind, canScan = client.canScan)
+    )
     val state: StateFlow<DockState> = _state.asStateFlow()
 
     private var poller: Job? = null
@@ -82,7 +89,7 @@ class DockSession(
         poller?.cancel()
         poller = null
         _state.update { it.copy(link = LinkState.Paused) }
-        note("Polling paused. The dock stops the actuator ~1.5 s after the last poll, by design.")
+        note("Polling paused. The dock stops the motors ~1.5 s after the last poll, by design.")
     }
 
     fun close() {
@@ -101,7 +108,11 @@ class DockSession(
                 continue
             }
             try {
-                val status = client.status()
+                // Bounded, so a link that hangs (a Bluetooth connect to a dock
+                // out of range) counts as a miss instead of stalling the loop.
+                // Above the HTTP client's own 2 s so Wi-Fi behaves as before.
+                val status = withTimeoutOrNull(TICK_TIMEOUT_MS) { client.status() }
+                    ?: throw TickTimedOut()
                 // Network state changes rarely; there is no need to double
                 // the request rate for it.
                 val net = if (tick % NET_EVERY == 0) client.net() else _state.value.net
@@ -168,7 +179,7 @@ class DockSession(
      * moving motor unwatched.
      */
     fun scan() {
-        if (_state.value.scanning) return
+        if (_state.value.scanning || !client.canScan) return
         _state.update { it.copy(scanning = true) }
         note("Scanning. The dock's radio sweeps the channels, so it goes quiet for a few seconds.")
         scope.launch {
@@ -231,10 +242,13 @@ class DockSession(
 
     companion object {
         const val POLL_MS = 400L
+        const val TICK_TIMEOUT_MS = 2_500L
         const val NET_EVERY = 5
         const val LOST_AFTER = 3
         const val LOG_SIZE = 8
     }
 }
+
+private class TickTimedOut : Exception("no answer within ${DockSession.TICK_TIMEOUT_MS / 1000.0} s")
 
 internal fun Throwable.describe(): String = message ?: this::class.simpleName ?: "unknown error"
