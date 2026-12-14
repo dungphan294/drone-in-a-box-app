@@ -24,6 +24,7 @@ The transport itself was never written.
 | Advertises `dock-xxxx` with service `…5e01` | Scan filtered by the service UUID |
 | Pairing `…5e02`: read with encryption, **only while the pairing window is open** (BOOT button or `P`), one-shot | The app bonds ("just works"), reads 32 bytes, and has the key |
 | Command `…5e04` and provision `…5e03`: write with encryption, **always signed**. There is no auth-off switch on BLE, unlike HTTP | **BLE needs the device key.** No key means no BLE control |
+| A refused signature or nonce answers ATT `0x80` (firmware spec 005, FR-8); firmware before it answered `0x05` | Both mean "refused write". `0x05` made iOS start a pairing on every refusal and stalled the link; `0x80` carries no security meaning |
 | Frame = `nonce (8 B LE) ‖ HMAC (32 B) ‖ payload`, canonical `BLE` + `/ble/cmd` or `/ble/provision` | Already in `DockCrypto.bleFrame` and `DockGatt` |
 | Nonce must be > the dock's high-water mark and ≤ that mark + 1 000 000. The mark is shared with HTTP. After a reboot it is the persisted value + 256 | There is no nonce endpoint over BLE, so the app has to find a usable nonce by itself (FR-9) |
 | **Only an authorised write pets the dead-man.** Reading status does not | While connected, the app must send a signed write at least every 1.5 s. The only side-effect-free payload is an ignored byte (`0x00`) |
@@ -79,7 +80,7 @@ The transport itself was never written.
 
 **Signed writes and liveness**
 
-8. FR-8: Every command goes out as `DockGatt.commandFrame(key, c, nonce)`, written with response. A write refused for authentication must surface as "Refused: wrong key, or the dock was erased. Pair again."
+8. FR-8: Every command goes out as `DockGatt.commandFrame(key, c, nonce)`, written with response. A write refused for authentication must surface as "Refused: wrong key, or the dock was erased. Pair again." A refused write is ATT `0x80` (current firmware) or `0x05` (older firmware), reported by Android as the status number and by iOS as `CBATTErrorDomain` with that code; Android's `137` is also accepted. *(Amended 2026-12-14 after the bench: see firmware spec 005, G9.)*
 9. FR-9: Nonce handling:
    - The app persists the last nonce each dock accepted.
    - On connect, it starts at `last + 257`, which clears the dock's post-reboot jump of +256.
@@ -116,6 +117,7 @@ The transport itself was never written.
 - [x] AC-4: Existing HTTP tests still pass unchanged (FR-1 did not regress Wi-Fi).
 - [x] AC-5: Android and iOS builds compile with the BLE transport. Desktop, js and wasm compile and show Bluetooth as unavailable.
 - [x] AC-6: The key store round-trips a key per dock and forgets it. This is a unit test on the in-memory fake, plus a manual check on each platform. *(The unit part passes. The Keystore and Keychain stores compile and link, but have not been run on a device: that is part of AC-7.)*
+- [x] AC-8 *Fails against the old `isAuth`; client 42/42 (JVM, iOS simulator), shared 16/16. Bench 2026-12-14, iPhone with dock firmware spec 005: dock rebooted with the app open, one refused write, no pairing prompt, back to Live by itself.* Unit test: ATT `0x80` is classified as a refused write, from an Android status and from an iOS `CBATTErrorDomain Code=128` error, and `0x05` still is. Bench: reboot the dock with the app open over Bluetooth; it stays Live with no pairing prompt.
 - [ ] AC-7: *(not run: needs a phone and a dock)* **Bench, needs the operator and a dock:** Scenarios 1–6 on an Android phone, and 1–4 on an iPhone. Firmware cases B13–B18 pass driven from the app instead of nRF Connect.
 
 ## Edge cases & error handling

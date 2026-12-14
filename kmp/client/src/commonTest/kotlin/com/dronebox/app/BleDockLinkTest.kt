@@ -1,10 +1,12 @@
 package com.dronebox.app
 
+import com.dronebox.app.ble.AttError
 import com.dronebox.app.ble.BleAuthRefused
 import com.dronebox.app.ble.BleDockLink
 import com.dronebox.app.ble.NonceCursor
 import com.dronebox.app.ble.BlePairingClosed
 import com.dronebox.app.ble.BleReadRefused
+import com.dronebox.app.ble.classify
 import com.dronebox.app.ble.readPairingKey
 import com.dronebox.app.ble.GattPort
 import com.dronebox.app.ble.NonceStore
@@ -247,6 +249,23 @@ class BleDockLinkTest {
         dock.tornReads += """{"dir":"e","currentMa":61{"dir":"e","cur"""
         dock.statusJson = """{"dir":"e","currentMa":615}"""
         assertEquals(615, BleDockLink(dock, key, MemoryNonces(256)).status().currentMa)
+    }
+
+    // Refusal code (FR-8 amended, AC-8) ---------------------------------------
+
+    @Test
+    fun attApplicationError0x80IsARefusedWrite() {
+        // Android reports the ATT status number.
+        assertTrue(AttError.isAuth(0x80), "current firmware's refusal")
+        assertTrue(AttError.isAuth(0x05), "older firmware's refusal")
+        assertFalse(AttError.isAuth(AttError.READ_NOT_PERMITTED))
+        // iOS reports an NSError; this is the text iOS gives for 0x05 on the bench.
+        fun ios(code: Int) = Exception(
+            "Error Domain=CBATTErrorDomain Code=$code \"Authentication is insufficient.\""
+        )
+        assertTrue(classify(ios(128)) is BleAuthRefused)
+        assertTrue(classify(ios(5)) is BleAuthRefused)
+        assertFalse(classify(ios(2)) is BleAuthRefused)
     }
 
     // Pairing (FR-5) ---------------------------------------------------------

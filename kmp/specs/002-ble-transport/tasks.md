@@ -29,3 +29,6 @@
 
 - [x] **T9: Validate**
       Tests, all-target builds (AC-5), and the checklist; report AC-7 as bench-pending.
+
+- [x] **T10: Accept ATT 0x80 as a refused write** (FR-8 amended, AC-8)
+      `AttError.SIGNED_WRITE_REFUSED = 0x80` in `isAuth`, keeping `0x05` and `137`. Test from an Android status and an iOS error description. Matches firmware spec 005, FR-8.

@@ -23,8 +23,9 @@ interface GattPort {
 
 /**
  * The dock refused a signed write: bad signature, or a nonce outside its
- * window. It answers both with ATT "insufficient authentication" (0x05), so
- * the two cannot be told apart from here.
+ * window. It answers both with ATT 0x80, an application error (firmware spec
+ * 005, FR-8); older firmware answered 0x05. Either way the two causes cannot
+ * be told apart from here.
  */
 class BleAuthRefused(message: String? = null, cause: Throwable? = null) : Exception(message, cause)
 
@@ -43,10 +44,19 @@ object AttError {
     const val INSUFFICIENT_AUTHENTICATION = 0x05
     const val INSUFFICIENT_ENCRYPTION = 0x0F
 
+    /**
+     * The dock's refusal of a signed write (firmware spec 005, FR-8). An
+     * application error, so no phone reads it as a link-security problem: 0x05
+     * made iOS start a pairing on every refusal and stalled the link.
+     */
+    const val SIGNED_WRITE_REFUSED = 0x80
+
     /** Android's GATT_AUTH_FAIL; some stacks report a refused signed write this way. */
     const val ANDROID_AUTH_FAIL = 137
 
-    fun isAuth(status: Int): Boolean = status == INSUFFICIENT_AUTHENTICATION || status == ANDROID_AUTH_FAIL
+    /** A refused signed write, from current firmware (0x80) or older (0x05). */
+    fun isAuth(status: Int): Boolean =
+        status == SIGNED_WRITE_REFUSED || status == INSUFFICIENT_AUTHENTICATION || status == ANDROID_AUTH_FAIL
 
     /** Reads the ATT code out of an Apple NSError description, e.g. `... Domain=CBATTErrorDomain Code=5 ...`. */
     fun appleCode(description: String?): Int? {

@@ -149,9 +149,10 @@ Known limits, each a candidate firmware change:
 * The status JSON is longer than one packet, and the dock renders it afresh
   for each piece. A read can mix two moments. The app re-reads when the result
   does not parse.
-* A refused signature comes back as ATT "insufficient authentication". Most
-  phones just report it. A phone that tries to re-bond instead would show
-  pairing prompts while the app probes.
+* A refused signature comes back as ATT `0x80`, an application error (dock
+  firmware spec 005). Older firmware answered `0x05` "insufficient
+  authentication", which made iOS start a pairing on every refusal and
+  stalled the link after a dock reboot. The app accepts both.
 * Desktop and the browser builds have no Bluetooth. Their connect screen says
   so.
 

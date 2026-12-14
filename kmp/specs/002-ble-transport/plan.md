@@ -79,7 +79,7 @@ interface GattPort {
     suspend fun write(characteristic: String, value: ByteArray)   // with response
     fun close()
 }
-class BleAuthRefused : Exception      // ATT 0x05 / 0x89(137) / CBATTError 5
+class BleAuthRefused : Exception      // ATT 0x80 (firmware spec 005) / 0x05 (older) / 0x89(137)
 class BleReadRefused : Exception      // ATT 0x02: pairing window closed
 ```
 
@@ -164,3 +164,9 @@ interface DockKeys { fun load(id: String): ByteArray?; fun save(id: String, key:
   cannot be unwrapped on another phone, so it reads as "no key, pair again".
 - The SwiftUI diagnostic app (`iosApp/DockApp`) is not given Bluetooth. It is
   kept for HTTP diagnostics only; `iosApp/iosApp` is the product app.
+- **Refused writes are ATT `0x80` (2026-12-14, bench).** The plan's risk about
+  ATT `0x05` came true on iOS, not Android: iOS started a pairing on every
+  refused write, which first cost the dock its bond and then, once the dock
+  kept the bond, stalled the link after every dock reboot. The firmware now
+  answers `0x80` (its spec 005, FR-8); `AttError.isAuth` accepts it and keeps
+  `0x05` for older firmware.
