@@ -132,9 +132,9 @@ class DockSession(
 
     fun send(command: Char) {
         // A second tap of the same button while the first is still on its way
-        // is a stutter, not an instruction: the dock's log showed "t t t t"
-        // inside 200 ms, each one restarting the 13 s homing move. STOP is
-        // never held back.
+        // is a stutter, not an instruction: the dock's log once showed four
+        // identical commands inside 200 ms, and a repeated Extend restarts the
+        // roof-up auto-stop timer each time. STOP is never held back.
         if (command != 's' && command in inFlight) return
         inFlight += command
         scope.launch {

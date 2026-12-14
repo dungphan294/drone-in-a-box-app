@@ -24,7 +24,7 @@ import kotlin.math.sin
  * arrows typed as text come out as boxes there; drawn, they look the same on
  * every platform and need no icon library.
  */
-enum class Glyph { Up, Down, ToTop, ToBottom, Plus, Minus, Stop, Wifi, Lift, Gear, Back }
+enum class Glyph { Up, Down, ToTop, ToBottom, Plus, Minus, Stop, Wifi, Lift, Gear, Back, RotateCw, RotateCcw }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 22.dp) {
@@ -81,6 +81,8 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 }
                 drawPath(path, color, style = stroke)
             }
+            Glyph.RotateCw -> rotate(color, stroke, clockwise = true)
+            Glyph.RotateCcw -> rotate(color, stroke, clockwise = false)
             Glyph.Lift -> {
                 // The mark: a platform on a mast, rising out of a box.
                 drawRoundRect(
@@ -117,4 +119,28 @@ private fun DrawScope.arrow(color: Color, stroke: Stroke, up: Boolean) {
     val tail = if (up) w * 0.84f else w * 0.16f
     line(color, Offset(w / 2, tip), Offset(w / 2, tail), stroke)
     chevron(color, stroke, up, cy = if (up) w * 0.32f else w * 0.68f)
+}
+
+/** Three quarters of a circle with an arrowhead at its leading end. */
+private fun DrawScope.rotate(color: Color, stroke: Stroke, clockwise: Boolean) {
+    val w = size.width
+    val r = w * 0.30f
+    val c = Offset(w / 2, w / 2)
+    // The gap sits at the top; the arc ends on its right side for clockwise.
+    val start = if (clockwise) -60f else -120f
+    val sweep = if (clockwise) 300f else -300f
+    drawArc(
+        color, startAngle = start, sweepAngle = sweep, useCenter = false,
+        topLeft = Offset(c.x - r, c.y - r), size = Size(r * 2, r * 2), style = stroke,
+    )
+    // Arrowhead at the arc's end, pointing along the direction of travel.
+    val end = (start + sweep) * PI.toFloat() / 180f
+    val tip = Offset(c.x + r * cos(end), c.y + r * sin(end))
+    val tangent = if (clockwise) end + PI.toFloat() / 2 else end - PI.toFloat() / 2
+    val back = tangent + PI.toFloat()
+    val h = w * 0.16f
+    for (spread in listOf(-0.55f, 0.55f)) {
+        val a = back + spread
+        line(color, tip, Offset(tip.x + h * cos(a), tip.y + h * sin(a)), stroke)
+    }
 }

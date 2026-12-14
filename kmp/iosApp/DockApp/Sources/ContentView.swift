@@ -38,18 +38,30 @@ struct ContentView: View {
                 Button("Connect") { connect() }
                     .buttonStyle(.borderedProminent)
 
-                Text(levelText)
+                Text(roofText)
                     .font(.system(size: 44, weight: .semibold, design: .rounded))
-                    .foregroundStyle(levelColour)
+                    .foregroundStyle(roofColour)
                     .frame(maxWidth: .infinity, alignment: .center)
 
                 if let s = status {
                     Text("dir \(s.dir)   speed \(s.speed)%   duty \(s.dutyA)/\(s.dutyB)")
                         .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text("current \(s.currentMa) mA (IS \(s.isMv) mV)"
+                         + (s.upStopInMs > 0 ? "   auto-stop in \((s.upStopInMs + 999) / 1000) s" : ""))
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text("limits  up \(end(false, s.blockedUp))  down \(end(s.limitActuator, s.blockedActuator))"
+                         + "  ccw \(end(s.limitCcw, s.blockedCcw))  cw \(end(s.limitCw, s.blockedCw))")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(s.stepper
+                         ? "stepper \(s.stepperDir == "ccw" ? "↺ ccw" : "↻ cw") · \(s.stepperRpm) rpm · \(s.stepperSteps) steps"
+                         : "stepper off")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
 
-                section("POSITION", [("Home ↓", "h"), ("− Step", "-"), ("Step +", "+"), ("Top ↑", "t")])
+                // No position control: the firmware stops at its limit
+                // switches and, going up, at the current drop.
                 section("MANUAL", [("↓ Retract", "r"), ("STOP", "s"), ("↑ Extend", "e")])
+                section("STEPPER", [("↺ Counter", "w"), ("Off", "f"), ("↻ Clockwise", "c")])
                 section("SPEED", [("50%", "5"), ("70%", "7"), ("90%", "9"), ("100%", "0")])
 
                 Text(message).font(.footnote).foregroundStyle(.secondary)
@@ -59,15 +71,27 @@ struct ContentView: View {
         .onDisappear { stopPolling() }
     }
 
-    private var levelText: String {
+    /// Same order as roofState() in DockControls.kt: motion, fault, down, up, unknown.
+    private var roofText: String {
         guard let s = status else { return "—" }
-        if s.moving { return "· · ·" }
-        return s.levelKnown ? "\(s.level) / \(s.levels)" : "not homed"
+        if s.dir == "e" || (s.dutyA > s.dutyB) { return "going up" }
+        if s.dir == "r" || (s.dutyB > s.dutyA) { return "going down" }
+        if s.event.hasPrefix("Driver fault") { return "fault" }
+        if s.limitActuator || s.blockedActuator { return "roof down" }
+        if s.blockedUp { return "roof up" }
+        return "between ends"
     }
 
-    private var levelColour: Color {
-        guard let s = status, s.levelKnown, !s.moving else { return .orange }
-        return .green
+    private var roofColour: Color {
+        switch roofText {
+        case "roof up", "roof down": return .green
+        case "fault": return .red
+        default: return .orange
+        }
+    }
+
+    private func end(_ pressed: Bool, _ blocked: Bool) -> String {
+        blocked ? "blocked" : (pressed ? "pressed" : "clear")
     }
 
     private func section(_ title: String, _ buttons: [(String, String)]) -> some View {

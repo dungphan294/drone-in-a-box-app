@@ -19,22 +19,46 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
+/**
+ * GET /api/status, field for field as controller_status_json() writes it.
+ *
+ * There is no position: the firmware dropped position control, so the ends of
+ * travel are the limit switches (limit*: pressed now; blocked*: stopped by its
+ * switch and refused until the motor has moved the other way) and, for the
+ * roof-up end, the current drop (blockedUp). Every default reads as "nothing
+ * pressed, nothing running", so a missing field can never enable a motion the
+ * dock would refuse -- the dock is the authority either way.
+ */
 @Serializable
 data class DockStatus(
+    /** Actuator direction: e (extend, roof up), r (retract, roof down) or s. */
     val dir: String = "s",
     val speed: Int = 0,
     val dutyA: Long = 0,
     val dutyB: Long = 0,
-    val level: Int = -1,
-    val levels: Int = 5,
-    val moving: Boolean = false,
     val slowDecay: Boolean = true,
-    val levelText: String = "",
+    val stepper: Boolean = false,
+    /** "cw" or "ccw"; remembered while the stepper is off. */
+    val stepperDir: String = "cw",
+    val stepperRpm: Int = 0,
+    /** Steps taken this run. A run counter, not a position. */
+    val stepperSteps: Long = 0,
+    /** GPIO9, the roof-down (retract) end. */
+    val limitActuator: Boolean = false,
+    val limitCcw: Boolean = false,
+    val limitCw: Boolean = false,
+    val blockedActuator: Boolean = false,
+    val blockedCcw: Boolean = false,
+    val blockedCw: Boolean = false,
+    /** Time left on the roof-up fallback timer; 0 when it is not running. */
+    val upStopInMs: Long = 0,
+    /** The roof-up current drop stopped the drive; extend is refused until a retract. */
+    val blockedUp: Boolean = false,
+    /** Roof-up drive current from the BTS7960's R_IS. */
+    val currentMa: Long = 0,
+    val isMv: Long = 0,
     val event: String = "",
-) {
-    /** The dock reports -1 when it has not been homed. Never show that as a number. */
-    val levelKnown: Boolean get() = level >= 0
-}
+)
 
 /** Where the dock is on the network, from GET /api/net. */
 @Serializable
@@ -299,7 +323,7 @@ class DockClient(
         // a JSON body -- {"error","hint"} -- and Json is configured to ignore
         // unknown keys, so letting one through here would quietly deserialize
         // a refusal into a DockStatus full of defaults and render it as if the
-        // actuator were simply stopped at an unknown level.
+        // actuator were simply stopped with nothing pressed.
         if (!response.status.isSuccess()) {
             throw DockRefused(response.status.value, response.bodyAsText())
         }

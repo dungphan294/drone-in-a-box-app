@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class DockSessionTest {
 
-    private val status = """{"dir":"s","speed":70,"level":2,"levels":5,"event":"ready"}"""
+    private val status = """{"dir":"s","speed":70,"dutyA":0,"dutyB":0,"stepper":false,"limitActuator":true,"currentMa":0,"event":"ready"}"""
     private val net = """{"staJoined":false,"staIp":"","apSsid":"drone-in-a-box","pairing":false}"""
 
     private class FakeDock(var up: Boolean = true) {
@@ -53,7 +53,8 @@ class DockSessionTest {
         runCurrent()
 
         assertEquals(LinkState.Live, s.state.value.link)
-        assertEquals(2, s.state.value.status?.level)
+        assertEquals(70, s.state.value.status?.speed)
+        assertEquals(true, s.state.value.status?.limitActuator)
         assertEquals("drone-in-a-box", s.state.value.net?.apSsid)
         assertEquals("ready", s.state.value.message)
     }
@@ -114,14 +115,14 @@ class DockSessionTest {
         val dock = FakeDock()
         val s = session(dock)
 
-        s.send('t'); s.send('t'); s.send('t')
+        s.send('e'); s.send('e'); s.send('e')
         s.send('s'); s.send('s')
         runCurrent()
 
         val sent = dock.paths.filter { it == "/api/cmd" }.size
-        assertEquals(3, sent, "one 't' and both STOPs")
+        assertEquals(3, sent, "one 'e' and both STOPs")
 
-        s.send('t')                                     // the first has landed
+        s.send('e')                                     // the first has landed
         runCurrent()
         assertEquals(4, dock.paths.filter { it == "/api/cmd" }.size)
     }

@@ -103,19 +103,21 @@ private fun ControlPage(state: DockState, session: DockSession, wide: Boolean, o
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            HeroPanel(state)
+                            RoofPanel(state)
+                            LimitsPanel(state)
                             ActivityPanel(state)
                         }
                         Column(Modifier.weight(1.15f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             DrivePanel(state, session)
-                            PositionPanel(state, session)
+                            StepperPanel(state, session)
                             SpeedPanel(state, session)
                         }
                     }
                 } else {
-                    HeroPanel(state)
-                    PositionPanel(state, session)
+                    RoofPanel(state)
+                    StepperPanel(state, session)
                     SpeedPanel(state, session)
+                    LimitsPanel(state)
                     ActivityPanel(state)
                 }
             }
@@ -176,93 +178,141 @@ private fun LinkBanner(state: DockState) {
 }
 
 @Composable
-private fun HeroPanel(state: DockState) {
+private fun RoofPanel(state: DockState) {
     val s = state.status
     Panel(
-        "Lift",
+        "Roof",
         trailing = {
             if (s != null) {
-                val (label, color) = directionLabel(s.dir)
+                val (label, color) = roofLabel(s)
                 Pill(label, color)
             }
         },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            LiftGauge(s, Modifier.weight(1f))
+            RoofGauge(s, Modifier.weight(1f))
             Spacer(Modifier.width(20.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                LevelReadout(s)
+                RoofReadout(s)
+                CurrentReadout(s)
                 if (s != null) Pill("${s.speed}% speed", Dock.Text, dot = false)
             }
         }
     }
 }
 
-@Composable
-private fun PositionPanel(state: DockState, session: DockSession) {
-    // While a timed move runs the dock refuses a step, and a repeated Home or
-    // Top would only restart the move -- so the buttons say so up front.
-    val moving = state.status?.moving == true
-    val enabled = !state.controlsFrozen && !moving
-    Panel("Position") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ControlButton("Home", Glyph.ToBottom, { session.send('h') }, Modifier.weight(1f), enabled = enabled)
-            ControlButton("Step −", Glyph.Minus, { session.send('-') }, Modifier.weight(1f), enabled = enabled)
-            ControlButton("Step +", Glyph.Plus, { session.send('+') }, Modifier.weight(1f), enabled = enabled)
-            ControlButton("Top", Glyph.ToTop, { session.send('t') }, Modifier.weight(1f), enabled = enabled)
-        }
-        Text(
-            if (moving) "Moving to a level. Wait for it, or press STOP."
-            else "Home and Top run into the end stop to find the level. Steps need a known level.",
-            color = Dock.Faint, fontSize = 12.sp, lineHeight = 17.sp,
-        )
-    }
-}
+/** The first reason a drive button is held off, so the operator is never left guessing. */
+private fun driveReason(c: Controls): String? = c.retractWhy ?: c.extendWhy
 
 /** Retract / STOP / Extend. STOP is never disabled -- nothing on this screen may take it away. */
 @Composable
 private fun DriveButtons(state: DockState, session: DockSession, height: androidx.compose.ui.unit.Dp) {
-    val dir = state.status?.dir
-    val enabled = !state.controlsFrozen
+    val s = state.status
+    val c = controls(s, state.controlsFrozen)
+    val roof = s?.roofState()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         ControlButton(
             "Retract", Glyph.Down, { session.send('r') }, Modifier.weight(1f),
-            tone = if (dir == "r") Tone.Active else Tone.Neutral, enabled = enabled, height = height,
+            tone = if (roof == RoofState.GoingDown) Tone.Active else Tone.Neutral, enabled = c.retract, height = height,
         )
-        ControlButton("STOP", Glyph.Stop, { session.send('s') }, Modifier.weight(1.3f), tone = Tone.Stop, height = height)
+        ControlButton("STOP", Glyph.Stop, { session.send('s') }, Modifier.weight(1.3f), tone = Tone.Stop, enabled = c.stop, height = height)
         ControlButton(
             "Extend", Glyph.Up, { session.send('e') }, Modifier.weight(1f),
-            tone = if (dir == "e") Tone.Active else Tone.Neutral, enabled = enabled, height = height,
+            tone = if (roof == RoofState.GoingUp) Tone.Active else Tone.Neutral, enabled = c.extend, height = height,
         )
     }
 }
 
 @Composable
 private fun DrivePanel(state: DockState, session: DockSession) {
+    val reason = driveReason(controls(state.status, state.controlsFrozen))
     Panel("Drive") {
         DriveButtons(state, session, 84.dp)
-        Text(
-            "Extend and Retract run until STOP, an end stop, or the dead-man. A manual move forgets the level.",
-            color = Dock.Faint, fontSize = 12.sp, lineHeight = 17.sp,
+        Hint(
+            reason ?: "Extend runs until the current drops at the top, or the auto-stop timer. " +
+                "Retract runs until the down switch. STOP stops both motors.",
+            warn = reason != null,
         )
     }
 }
 
 @Composable
 private fun DriveBar(state: DockState, session: DockSession) {
+    val reason = driveReason(controls(state.status, state.controlsFrozen))
     Column(Modifier.fillMaxWidth().background(Dock.Surface)) {
         HorizontalDivider(color = Dock.Line)
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // On a phone the panel hint may be scrolled away; the reason rides with the buttons.
+            if (reason != null) Hint(reason, warn = true)
             DriveButtons(state, session, 72.dp)
         }
     }
 }
 
 @Composable
+private fun StepperPanel(state: DockState, session: DockSession) {
+    val s = state.status
+    val c = controls(s, state.controlsFrozen)
+    val running = s?.stepper == true
+    val cw = running && s?.stepperDir == "cw"
+    val ccw = running && s?.stepperDir == "ccw"
+    Panel(
+        "Stepper",
+        trailing = { if (s != null) Pill(if (running) "Turning" else "Off", if (running) Dock.Motion else Dock.Dim) },
+    ) {
+        ReadoutRow(
+            "State",
+            when {
+                s == null -> "–"
+                running -> "${if (cw) "clockwise" else "counter-clockwise"} · ${s.stepperRpm} rpm · ${s.stepperSteps} steps"
+                else -> "off"
+            },
+            valueColor = if (running) Dock.Motion else Dock.Dim,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ControlButton(
+                "Counter", Glyph.RotateCcw, { session.send('w') }, Modifier.weight(1f),
+                tone = if (ccw) Tone.Active else Tone.Neutral, enabled = c.ccw,
+            )
+            ControlButton("Off", null, { session.send('f') }, Modifier.weight(0.8f), enabled = c.stepperOff)
+            ControlButton(
+                "Clockwise", Glyph.RotateCw, { session.send('c') }, Modifier.weight(1f),
+                tone = if (cw) Tone.Active else Tone.Neutral, enabled = c.cw,
+            )
+        }
+        val reason = c.cwWhy ?: c.ccwWhy
+        Hint(
+            reason ?: "Tap the other direction while it turns to reverse it in place. " +
+                "Steps count this run; they are not a position.",
+            warn = reason != null,
+        )
+    }
+}
+
+@Composable
+private fun LimitsPanel(state: DockState) {
+    val ends = state.status?.ends()
+    Panel("Limits") {
+        @Composable
+        fun row(label: String, end: EndState?) {
+            if (end == null) ReadoutRow(label, "–", Dock.Faint)
+            else endLabel(end).let { (text, color) -> ReadoutRow(label, text, color) }
+        }
+        row("Roof up (current)", ends?.up)
+        row("Roof down switch", ends?.down)
+        row("Stepper CCW switch", ends?.ccw)
+        row("Stepper CW switch", ends?.cw)
+        Hint(
+            "Blocked means a switch or the current drop stopped that motion. " +
+                "The dock refuses it until the motor has moved the other way.",
+        )
+    }
+}
+
+@Composable
 private fun SpeedPanel(state: DockState, session: DockSession) {
     val current = state.status?.speed
-    // Timed moves run at 100 %; the dock refuses a change mid-move.
-    val enabled = !state.controlsFrozen && state.status?.moving != true
+    val enabled = controls(state.status, state.controlsFrozen).speed
     Panel("Speed", trailing = { if (current != null) Text("$current%", color = Dock.Dim, fontFamily = Dock.Mono, fontSize = 13.sp) }) {
         Row(
             Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f)
@@ -290,9 +340,9 @@ private fun SpeedPanel(state: DockState, session: DockSession) {
                 }
             }
         }
-        Text(
-            "Below 50% the actuator stalls, so the dock clamps there. Home, Top and steps always run at 100%.",
-            color = Dock.Faint, fontSize = 12.sp, lineHeight = 17.sp,
+        Hint(
+            "Below 50% the actuator stalls, so the dock clamps there. A change applies at once, " +
+                "and while going up it restarts the auto-stop timer.",
         )
     }
 }
@@ -304,18 +354,32 @@ private fun ActivityPanel(state: DockState) {
             Text("Nothing yet.", color = Dock.Faint, fontSize = 13.sp)
         }
         state.log.forEachIndexed { i, line ->
+            // Faults and limit stops keep their colour as they age, so a fault
+            // two lines down still reads as one.
+            val kind = eventKind(line)
+            val accent = when (kind) {
+                EventKind.Fault -> Dock.Stop
+                EventKind.Warn -> Dock.Warn
+                EventKind.Normal -> null
+            }
             Row(verticalAlignment = Alignment.Top) {
                 Box(
                     Modifier.padding(top = 6.dp).size(6.dp).clip(RoundedCornerShape(3.dp))
-                        .background(if (i == 0) Dock.Ok else Dock.Line),
+                        .background(accent ?: if (i == 0) Dock.Ok else Dock.Line),
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
                     line,
-                    color = if (i == 0) Dock.Text else Dock.Dim,
+                    color = accent ?: if (i == 0) Dock.Text else Dock.Dim,
                     fontSize = 13.sp, lineHeight = 18.sp,
+                    fontWeight = if (kind == EventKind.Fault) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
         }
     }
+}
+
+@Composable
+private fun Hint(text: String, warn: Boolean = false) {
+    Text(text, color = if (warn) Dock.Warn else Dock.Faint, fontSize = 12.sp, lineHeight = 17.sp)
 }

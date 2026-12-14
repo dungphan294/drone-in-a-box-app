@@ -103,7 +103,8 @@ private fun ConnectionPanel(state: DockState, onDisconnect: () -> Unit) {
 private fun WifiPanel(state: DockState, session: DockSession) {
     var ssid by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    val moving = state.status?.let { it.dir != "s" } == true
+    // The dock refuses a scan while either motor runs; the duties catch a raw hold too.
+    val moving = state.status?.let { it.actuatorBusy || it.stepper } == true
 
     Panel("Dock Wi-Fi", trailing = { GlyphIcon(Glyph.Wifi, Dock.Dim, size = 18.dp) }) {
         Text(
@@ -123,7 +124,7 @@ private fun WifiPanel(state: DockState, session: DockSession) {
             modifier = Modifier.fillMaxWidth(),
         )
         if (moving) {
-            Text("The dock will refuse to scan while the actuator runs.", color = Dock.Warn, fontSize = 12.sp)
+            Text("The dock will refuse to scan while a motor runs.", color = Dock.Warn, fontSize = 12.sp)
         }
 
         state.networks?.takeIf { it.isNotEmpty() }?.let { list ->
@@ -187,10 +188,11 @@ private fun MotorPanel(state: DockState, session: DockSession) {
     val s = state.status
     Panel("Motor") {
         Column {
-            val (dirLabel, dirColor) = directionLabel(s?.dir)
-            ReadoutRow("Direction", if (s == null) "–" else dirLabel, if (s == null) Dock.Faint else dirColor)
+            val (dirLabel, dirColor) = if (s == null) "–" to Dock.Faint else roofLabel(s)
+            ReadoutRow("Direction", dirLabel, dirColor)
             ReadoutRow("Speed", s?.let { "${it.speed}%" } ?: "–")
             ReadoutRow("Duty A / B", s?.let { "${it.dutyA} / ${it.dutyB}" } ?: "–")
+            ReadoutRow("Current", s?.let { "${it.currentMa} mA (IS ${it.isMv} mV)" } ?: "–")
             ReadoutRow("Decay", s?.let { if (it.slowDecay) "slow" else "fast" } ?: "–") {
                 Chip("Toggle", selected = false) { session.send('d') }
             }

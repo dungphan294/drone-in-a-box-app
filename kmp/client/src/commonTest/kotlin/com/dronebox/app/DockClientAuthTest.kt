@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
  */
 class DockClientAuthTest {
 
-    private val statusJson = """{"dir":"s","speed":100,"level":2,"levels":5}"""
+    private val statusJson = """{"dir":"s","speed":100,"stepper":false,"currentMa":12,"event":"ready"}"""
 
     private fun engineRecording(seen: MutableList<Map<String, String?>>) = MockEngine { request ->
         seen += mapOf(
@@ -42,7 +42,7 @@ class DockClientAuthTest {
 
         val status = dock.status()
 
-        assertEquals(2, status.level)
+        assertEquals(12, status.currentMa)
         assertEquals(1, seen.size, "a keyless client must not call /api/nonce first")
         assertEquals("/api/status", seen[0]["path"])
         assertNull(seen[0]["nonce"], "no key means no nonce header")
