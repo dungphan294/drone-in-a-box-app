@@ -40,6 +40,8 @@ data class DockState(
     /** Null until a scan has come back. */
     val networks: List<DockNetwork>? = null,
     val joining: Boolean = false,
+    /** The Open or Close sequence running now (spec 005), if any. */
+    val routine: Routine? = null,
 ) {
     val message: String get() = log.firstOrNull().orEmpty()
 
@@ -78,6 +80,13 @@ class DockSession(
     private var fails = 0
     private var lastEvent: String? = null
 
+    // Spec 005. A command's reply bumps [replies]; a poll started before the
+    // bump carries an older view of the dock and must not drive a sequence
+    // (FR-8). [routineBusy]: a sequence's command is on its way, so nothing
+    // drives the sequence until its reply is in.
+    private var replies = 0
+    private var routineBusy = false
+
     fun start() {
         if (poller?.isActive == true) return
         if (_state.value.link == LinkState.Paused) {
@@ -89,6 +98,7 @@ class DockSession(
     fun pause() {
         poller?.cancel()
         poller = null
+        cancelRoutine("the app went to the background")
         _state.update { it.copy(link = LinkState.Paused) }
         note("Polling paused. The dock stops the motors ~1.5 s after the last poll, by design.")
     }
@@ -108,6 +118,7 @@ class DockSession(
                 delay(periodMs)
                 continue
             }
+            val seen = replies
             try {
                 // Bounded, so a link that hangs (a Bluetooth connect to a dock
                 // out of range) counts as a miss instead of stalling the loop.
@@ -119,17 +130,26 @@ class DockSession(
                 val net = if (tick % NET_EVERY == 0) client.net() else _state.value.net
                 if (fails >= LOST_AFTER) note("Reconnected.")
                 fails = 0
-                _state.update { it.copy(link = LinkState.Live, status = status, net = net) }
-                noteEvent(status.event)
+                if (replies == seen) {
+                    _state.update { it.copy(link = LinkState.Live, status = status, net = net) }
+                    noteEvent(status.event)
+                    drive(status)
+                } else {
+                    // A command's reply landed while this poll was out: it is
+                    // newer than this answer. The poll still proves the link.
+                    _state.update { it.copy(link = LinkState.Live, net = net) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DockNotBonded) {
                 // Bluetooth only: the key is right, the bond is gone. The link
                 // has stopped writing, so the dock stops the motors by itself.
                 _state.update { it.copy(link = LinkState.Lost) }
+                cancelRoutine("the link stopped writing")
                 note(e.describe())
             } catch (e: DockUnauthorized) {
                 _state.update { it.copy(link = LinkState.Lost) }
+                cancelRoutine("the dock refused the key")
                 note(
                     if (_state.value.signed) "Refused: wrong key, or the dock was erased. Pair again."
                     else "The dock now asks for its key. Disconnect, then pair on the Connect screen."
@@ -139,6 +159,7 @@ class DockSession(
                 // scan takes the radio off channel. Only a run is reported.
                 if (++fails == LOST_AFTER) {
                     _state.update { it.copy(link = LinkState.Lost) }
+                    cancelRoutine("lost contact with the dock")
                     note("Lost contact with the dock, retrying. (${e.describe()})")
                 }
             }
@@ -147,16 +168,75 @@ class DockSession(
         }
     }
 
+    /** Start Open (spec 005), if its button would be live. */
+    fun openBox() = begin(Goal.Open)
+
+    /** Start Close (spec 005), if its button would be live. */
+    fun closeBox() = begin(Goal.Close)
+
+    /** Stop both motors and cancel any sequence. Never held back. */
+    fun stop() = send('s')
+
+    private fun begin(goal: Goal) {
+        val st = _state.value
+        if (routineBusy) return
+        val c = openClose(st.status, st.controlsFrozen, st.link == LinkState.Live, st.routine)
+        if (!(if (goal == Goal.Open) c.open else c.close)) return
+        _state.update { it.copy(routine = Routine(goal)) }
+        st.status?.let(::drive)
+    }
+
+    /** Take the next step of the running sequence, given the dock's latest word. */
+    private fun drive(status: DockStatus) {
+        val routine = _state.value.routine ?: return
+        if (routineBusy) return
+        val (after, next) = routine.next(status)
+        when (next) {
+            Next.Wait -> Unit
+            Next.Done -> {
+                _state.update { it.copy(routine = null) }
+                note("${routine.goal.label}: done.")
+            }
+            is Next.Failed -> {
+                _state.update { it.copy(routine = null) }
+                val dock = status.event.takeIf { it.isNotEmpty() }?.let { " Dock: $it" }.orEmpty()
+                note("${routine.goal.label} stopped: ${next.why}.$dock")
+            }
+            is Next.Send -> {
+                _state.update { it.copy(routine = after) }
+                note("${routine.goal.label}: ${next.step.doing}.")
+                routineBusy = true
+                dispatch(next.step.command, fromRoutine = true)
+            }
+        }
+    }
+
+    private fun cancelRoutine(why: String) {
+        val routine = _state.value.routine ?: return
+        _state.update { it.copy(routine = null) }
+        note("${routine.goal.label} cancelled: $why.")
+    }
+
+    /** A command from a button: it overrides a running sequence (FR-7). */
     fun send(command: Char) {
+        cancelRoutine(if (command == 's') "Stop" else "a manual command")
+        dispatch(command, fromRoutine = false)
+    }
+
+    private fun dispatch(command: Char, fromRoutine: Boolean) {
         // A second tap of the same button while the first is still on its way
         // is a stutter, not an instruction: the dock's log once showed four
         // identical commands inside 200 ms, and a repeated Extend restarts the
         // roof-up auto-stop timer each time. STOP is never held back.
-        if (command != 's' && command in inFlight) return
+        // A sequence's own command is never a stutter.
+        if (!fromRoutine && command != 's' && command in inFlight) return
         inFlight += command
         scope.launch {
+            var reply: DockStatus? = null
             try {
                 val status = client.send(command)
+                replies++
+                reply = status
                 _state.update { it.copy(status = status) }
                 // A command's reply is news even when it repeats the last one.
                 lastEvent = null
@@ -173,6 +253,10 @@ class DockSession(
                 note("Command not delivered: ${e.describe()}")
             } finally {
                 inFlight -= command
+                if (fromRoutine) routineBusy = false
+            }
+            if (fromRoutine) {
+                if (reply == null) cancelRoutine("its command did not get through") else drive(reply)
             }
         }
     }
@@ -188,6 +272,7 @@ class DockSession(
      */
     fun scan() {
         if (_state.value.scanning || !client.canScan) return
+        cancelRoutine("a network scan")
         _state.update { it.copy(scanning = true) }
         note("Scanning. The dock's radio sweeps the channels, so it goes quiet for a few seconds.")
         scope.launch {

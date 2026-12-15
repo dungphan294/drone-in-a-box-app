@@ -47,7 +47,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 /** Speed presets, as the dock's own page offers them. '0' means 100 %, not zero. */
 private val SPEEDS = listOf(50 to '5', 70 to '7', 90 to '9', 100 to '0')
 
-private enum class Page { Control, Settings }
+private enum class Page { Control, Settings, Manual }
 
 @Composable
 fun ControlScreen(
@@ -71,11 +71,11 @@ fun ControlScreen(
         onStopOrDispose { session.pause() }
     }
 
-    // The system back gesture closes Settings rather than leaving the app.
+    // The system back gesture steps back a page rather than leaving the app.
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = page == Page.Settings,
-        onBackCompleted = { page = Page.Control },
+        isBackEnabled = page != Page.Control,
+        onBackCompleted = { page = if (page == Page.Manual) Page.Settings else Page.Control },
     )
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Dock.Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -85,11 +85,17 @@ fun ControlScreen(
             Page.Settings -> SettingsScreen(
                 state, session, themeMode, onThemeMode,
                 onBack = { page = Page.Control }, onDisconnect = onDisconnect,
+                onManual = { page = Page.Manual },
             )
+            Page.Manual -> ManualPage(state, session, wide, onBack = { page = Page.Settings })
         }
     }
 }
 
+/**
+ * Open, Close and Stop (spec 005), and what the dock reports. The step by
+ * step buttons are on the Manual page, behind Settings.
+ */
 @Composable
 private fun ControlPage(state: DockState, session: DockSession, wide: Boolean, onSettings: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
@@ -99,6 +105,120 @@ private fun ControlPage(state: DockState, session: DockSession, wide: Boolean, o
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 TopBar(state, onSettings)
+                LinkBanner(state)
+                if (wide) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            BoxPanel(state, session, buttons = true)
+                            ActivityPanel(state)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            RoofPanel(state)
+                            LimitsPanel(state)
+                        }
+                    }
+                } else {
+                    BoxPanel(state, session, buttons = false)
+                    RoofPanel(state)
+                    LimitsPanel(state)
+                    ActivityPanel(state)
+                }
+            }
+        }
+        // On a phone Open / Stop / Close never scroll away.
+        if (!wide) BoxBar(state, session)
+    }
+}
+
+/** What the box is doing, as one word, and which sequence step is running. */
+@Composable
+private fun boxHeadline(state: DockState): Pair<String, androidx.compose.ui.graphics.Color> {
+    val routine = state.routine
+    if (routine != null) {
+        val word = if (routine.goal == Goal.Open) "Opening" else "Closing"
+        return (routine.issued?.let { "$word · ${it.doing}" } ?: word) to Dock.Motion
+    }
+    val box = state.status?.box() ?: return "Waiting for the dock" to Dock.Dim
+    return box.label to when (box) {
+        BoxState.Closed -> Dock.Text
+        BoxState.Open -> Dock.Ok
+        BoxState.Moving -> Dock.Motion
+        BoxState.PartOpen -> Dock.Warn
+        BoxState.Fault -> Dock.Stop
+    }
+}
+
+private fun openCloseOf(state: DockState): OpenClose =
+    openClose(state.status, state.controlsFrozen, state.link == LinkState.Live, state.routine)
+
+/** The first reason Open or Close is held off; "Already closed" is not worth a warning. */
+private fun boxReason(c: OpenClose): String? =
+    listOfNotNull(c.openWhy, c.closeWhy).firstOrNull { it != WHY_ALREADY_OPEN && it != WHY_ALREADY_CLOSED }
+
+/** Close / STOP / Open. STOP is never disabled. */
+@Composable
+private fun BoxButtons(state: DockState, session: DockSession, height: androidx.compose.ui.unit.Dp) {
+    val c = openCloseOf(state)
+    val goal = state.routine?.goal
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ControlButton(
+            "Close", Glyph.Down, session::closeBox, Modifier.weight(1f),
+            tone = if (goal == Goal.Close) Tone.Active else Tone.Neutral, enabled = c.close, height = height,
+        )
+        ControlButton("STOP", Glyph.Stop, session::stop, Modifier.weight(1.3f), tone = Tone.Stop, enabled = c.stop, height = height)
+        ControlButton(
+            "Open", Glyph.Up, session::openBox, Modifier.weight(1f),
+            tone = if (goal == Goal.Open) Tone.Active else Tone.Neutral, enabled = c.open, height = height,
+        )
+    }
+}
+
+@Composable
+private fun BoxPanel(state: DockState, session: DockSession, buttons: Boolean) {
+    val (headline, color) = boxHeadline(state)
+    val reason = boxReason(openCloseOf(state))
+    Panel("Box") {
+        Text(headline, color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        if (buttons) BoxButtons(state, session, 84.dp)
+        Hint(
+            reason ?: "Open raises the roof to the top, then turns the stepper out to its clockwise end. " +
+                "Close parks the stepper, then lowers the roof. STOP stops both motors and the sequence.",
+            warn = reason != null,
+        )
+    }
+}
+
+@Composable
+private fun BoxBar(state: DockState, session: DockSession) {
+    val reason = boxReason(openCloseOf(state))
+    Column(Modifier.fillMaxWidth().background(Dock.Surface)) {
+        HorizontalDivider(color = Dock.Line)
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (reason != null) Hint(reason, warn = true)
+            BoxButtons(state, session, 72.dp)
+        }
+    }
+}
+
+/**
+ * Today's step by step buttons, for recovery and testing (spec 005, FR-9),
+ * with the spec 004 interlock unchanged. Any of them cancels a running
+ * Open or Close.
+ */
+@Composable
+private fun ManualPage(state: DockState, session: DockSession, wide: Boolean, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.widthIn(max = 1180.dp).fillMaxWidth().padding(ScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(Glyph.Back, "Back", onBack)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Manual controls", color = Dock.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    LinkPill(state.link)
+                }
                 LinkBanner(state)
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

@@ -17,10 +17,25 @@ drone-in-a-box), the same API the board's built-in page uses:
 
 ## Screens
 
-* **Control**: Roof (where the roof is, the auto-stop countdown and the
-  roof-up drive current), Stepper (Counter / Off / Clockwise), Speed, Limits
-  (each end: clear, pressed or blocked), Activity, and Retract / STOP / Extend
-  pinned to the bottom on phones.
+* **Control**: the box in one word (Closed, Open, Part open, Opening ·
+  raising the roof, …), Roof (where the roof is, the auto-stop countdown and
+  the roof-up drive current), Limits (each end: clear, pressed or blocked),
+  Activity, and **Close / STOP / Open**, pinned to the bottom on phones
+  ([`specs/005-open-close-stop`](specs/005-open-close-stop/spec.md)):
+  * **Open** raises the roof until current sensing sees the top, then turns
+    the stepper clockwise until its GPIO11 switch stops it.
+  * **Close** turns the stepper counter-clockwise until its GPIO10 park switch
+    stops it, then retracts the roof to the GPIO9 down switch.
+  * **STOP** stops both motors and cancels the sequence. Open or Close again
+    carries on from wherever the box stopped.
+
+  The app runs the sequence one dock command at a time. If a step ends short
+  of its switch (the up-timer, a refusal, another client), the sequence stops
+  and the Activity log says why. Backgrounding the app, losing the link, or any
+  manual command cancels it; the dock's dead-man stops the motor.
+* **Manual controls** (Settings → Open manual controls): the step-by-step
+  buttons for recovery and testing: Retract / STOP / Extend, Stepper (Counter /
+  Off / Clockwise) and Speed, with the rules below.
 
 There is **no position control**: the firmware dropped it. The roof runs
 until its down switch (GPIO9) or, going up, until the drive current drops at
@@ -43,6 +58,9 @@ with the state diagram and the table of live buttons):
   switch (GPIO10). Otherwise: "Park the stepper first".
 * Before the first status, only Extend and STOP are offered.
 
+These are the Manual page's rules. Open and Close follow the same order by
+construction, and the dock refuses anything else.
+
 Dock firmware spec 007 enforces the same rules for every client and keeps
 "roof up" across a reboot, so a reboot with the stepper out cannot lock the
 box. On older firmware these buttons are the only guard.
@@ -55,7 +73,7 @@ box. On older firmware these buttons are the only guard.
   The key is kept in memory while the app runs
   ([`specs/003-wifi-key-on-demand`](specs/003-wifi-key-on-demand/spec.md)).
 * **Settings** (gear, top right): connection details and Disconnect, Dock Wi-Fi
-  (scan and join; over Bluetooth, join only), motor readings with the decay toggle, and Appearance
+  (scan and join; over Bluetooth, join only), motor readings with the decay toggle, Manual controls, and Appearance
   (System, Light or Dark, remembered between launches). STOP stays pinned here
   too, and the dead-man poll keeps running while Settings is open.
 

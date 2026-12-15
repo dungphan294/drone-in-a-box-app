@@ -52,6 +52,7 @@ fun SettingsScreen(
     onThemeMode: (ThemeMode) -> Unit,
     onBack: () -> Unit,
     onDisconnect: () -> Unit,
+    onManual: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
@@ -68,6 +69,7 @@ fun SettingsScreen(
                 ConnectionPanel(state, onDisconnect)
                 WifiPanel(state, session)
                 MotorPanel(state, session)
+                ManualPanel(onManual)
                 AppearancePanel(themeMode, onThemeMode)
             }
         }
@@ -190,6 +192,18 @@ private fun WifiPanel(state: DockState, session: DockSession) {
         wifiNotice(state.message)?.let { (text, good) ->
             Text(text, color = if (good) Dock.Ok else Dock.Warn, fontSize = 13.sp, lineHeight = 18.sp)
         }
+    }
+}
+
+@Composable
+private fun ManualPanel(onManual: () -> Unit) {
+    Panel("Manual controls") {
+        Text(
+            "Extend, Retract, the stepper and speed, one step at a time, for recovery and testing. " +
+                "The same interlock applies. Any of them cancels a running Open or Close.",
+            color = Dock.Dim, fontSize = 13.sp, lineHeight = 18.sp,
+        )
+        ActionButton("Open manual controls", onClick = onManual, primary = false, modifier = Modifier.fillMaxWidth())
     }
 }
 
