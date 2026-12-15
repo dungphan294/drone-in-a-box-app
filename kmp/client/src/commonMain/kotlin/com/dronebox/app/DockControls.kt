@@ -12,6 +12,11 @@ package com.dronebox.app
  * whatever the app shows, and its refusal arrives as the event -- greying a
  * button only saves the operator a round trip. Nothing here may stop a motor,
  * and nothing here may take STOP away.
+ *
+ * The open/close interlock (spec 004, firmware spec 007) is the one rule a
+ * dock older than firmware 007 does not enforce; there these buttons are the
+ * only guard. The states and the table of live buttons are in
+ * specs/004-open-close-interlock/spec.md.
  */
 
 /** Where the roof is, as far as the dock can tell. It has no position sensor. */
@@ -34,6 +39,16 @@ enum class RoofState {
  * tests actuator_is_driving() rather than the direction.
  */
 val DockStatus.actuatorBusy: Boolean get() = dutyA != 0L || dutyB != 0L
+
+/**
+ * The roof is at the top, as the dock's current sensing detected it (spec 004 of
+ * the firmware) or as the dock restored it after a reboot (firmware 007). The
+ * up-timer stop does not count.
+ */
+val DockStatus.roofUp: Boolean get() = blockedUp
+
+/** The stepper is parked: its counter-clockwise end switch, GPIO10, reads pressed now. */
+val DockStatus.stepperParked: Boolean get() = limitCcw
 
 /** A diagnostic raw hold: a pin driven with the direction reading "s". */
 val DockStatus.rawHold: Boolean get() = actuatorBusy && dir != "e" && dir != "r"
@@ -103,6 +118,9 @@ const val WHY_AT_DOWN_SWITCH = "At the down switch. Extend to move off it."
 const val WHY_AT_CW_SWITCH = "At the clockwise switch. Turn counter-clockwise to move off it."
 const val WHY_AT_CCW_SWITCH = "At the counter-clockwise switch. Turn clockwise to move off it."
 const val WHY_FROZEN = "Scanning for networks."
+const val WHY_ROOF_NOT_UP = "Open the roof fully first. The stepper works only with the roof up."
+const val WHY_STEPPER_NOT_PARKED = "Park the stepper first: turn counter-clockwise until it stops at its switch."
+const val WHY_NO_STATUS = "Waiting for the dock's status."
 
 /**
  * @param frozen a network scan has the dock's radio off channel; everything but
@@ -115,9 +133,11 @@ fun controls(status: DockStatus?, frozen: Boolean): Controls {
             extendWhy = WHY_FROZEN, retractWhy = WHY_FROZEN, cwWhy = WHY_FROZEN, ccwWhy = WHY_FROZEN,
         )
     }
-    // Nothing heard yet: offer everything and let the dock decide.
+    // Nothing heard yet: the open/close interlock cannot be judged, so only
+    // opening (and STOP) is offered. Opening never needs the stepper parked.
     val s = status ?: return Controls(
-        extend = true, retract = true, cw = true, ccw = true, stepperOff = false, speed = true,
+        extend = true, retract = false, cw = false, ccw = false, stepperOff = false, speed = true,
+        retractWhy = WHY_NO_STATUS, cwWhy = WHY_NO_STATUS, ccwWhy = WHY_NO_STATUS,
     )
 
     val atDown = s.limitActuator || s.blockedActuator
@@ -132,10 +152,18 @@ fun controls(status: DockStatus?, frozen: Boolean): Controls {
     fun why(vararg checks: Pair<Boolean, String>): String? = checks.firstOrNull { it.first }?.second
 
     val extendWhy = why(s.stepper to WHY_STEPPER_RUNNING, s.blockedUp to WHY_ROOF_UP)
-    val retractWhy = why(s.stepper to WHY_STEPPER_RUNNING, atDown to WHY_AT_DOWN_SWITCH)
-    // Reversal is allowed: the button for the other direction stays live.
-    val cwWhy = why(busy to WHY_ACTUATOR_BUSY, atCw to WHY_AT_CW_SWITCH)
-    val ccwWhy = why(busy to WHY_ACTUATOR_BUSY, atCcw to WHY_AT_CCW_SWITCH)
+    // Closing needs the stepper parked (spec 004 FR-2). At the down switch is
+    // said first: with the roof down it is the useful word.
+    val retractWhy = why(
+        s.stepper to WHY_STEPPER_RUNNING,
+        atDown to WHY_AT_DOWN_SWITCH,
+        !s.stepperParked to WHY_STEPPER_NOT_PARKED,
+    )
+    // The stepper only with the roof up (FR-1), said first: while the roof
+    // moves, STOP would not unlock it, the top would. Reversal is allowed: the
+    // button for the other direction stays live.
+    val cwWhy = why(!s.roofUp to WHY_ROOF_NOT_UP, busy to WHY_ACTUATOR_BUSY, atCw to WHY_AT_CW_SWITCH)
+    val ccwWhy = why(!s.roofUp to WHY_ROOF_NOT_UP, busy to WHY_ACTUATOR_BUSY, atCcw to WHY_AT_CCW_SWITCH)
 
     return Controls(
         extend = extendWhy == null,

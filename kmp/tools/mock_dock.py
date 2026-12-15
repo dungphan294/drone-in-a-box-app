@@ -14,6 +14,11 @@ the current drops; the stepper has a switch at each end of STEPPER_SPAN steps.
 
     python3 tools/mock_dock.py                 # http://0.0.0.0:8000
     python3 tools/mock_dock.py --port 8001 --pairing
+    python3 tools/mock_dock.py --auth --pairing # signing on (DOCK_REQUIRE_AUTH 1)
+
+It also mirrors firmware spec 007, the open/close interlock: the stepper only
+with the roof up (current sensing), closing only with the stepper parked at its
+CCW switch (GPIO10). The roof starts down and the stepper parked.
 
 Mock-only controls, for states that are hard to reach by driving:
 
@@ -31,6 +36,10 @@ problem the web build has to solve against the real dock.
 """
 
 import argparse
+import base64
+import binascii
+import hashlib
+import hmac
 import json
 import secrets
 import threading
@@ -90,7 +99,7 @@ def motion_of(c):
 
 
 class Dock:
-    def __init__(self, pairing):
+    def __init__(self, pairing, auth=False):
         self.lock = threading.Lock()
         # actuator
         self.dir = "s"
@@ -107,7 +116,7 @@ class Dock:
         self.stepper = False
         self.stepper_dir = "cw"
         self.steps = 0.0
-        self.angle = STEPPER_SPAN / 2   # mid-way between its switches
+        self.angle = 0                  # parked at its CCW switch (GPIO10)
         # limits
         self.forced = set()             # switches held by /mock/press
         self.latched = set()            # motions stopped by their switch
@@ -120,6 +129,27 @@ class Dock:
         self.pairing = pairing
         self.sta = None
         self.nonce = 0
+        self.auth = auth
+
+    # -- webserver.c authorize(), with DOCK_REQUIRE_AUTH 1 ------------------------
+    def authorized(self, method, path, query, headers):
+        if not self.auth:
+            return True
+        try:
+            n = int(headers.get("X-Dock-Nonce", ""))
+            sig = base64.b64decode(headers.get("X-Dock-Sig", ""), validate=True)
+        except (ValueError, binascii.Error):
+            return False
+        if not (self.nonce < n <= self.nonce + 1_000_000):
+            return False
+        def field(b):
+            return str(len(b)).encode() + b":" + b
+        canonical = b"".join(field(x.encode()) for x in (method, path, query, str(n)))
+        good = hmac.new(self.key, canonical, hashlib.sha256).digest()
+        if not hmac.compare_digest(good, sig):
+            return False
+        self.nonce = n
+        return True
 
     # -- what the pins read ----------------------------------------------------
     def pressed(self, sw):
@@ -270,6 +300,15 @@ class Dock:
             return f"Blocked: {SWITCH_NAME[sw]} limit reached -- {hint} to move off it"
         return None
 
+    def refused_by_interlock(self, c):
+        # Firmware spec 007: after the limits, like refused_by_interlock().
+        m = motion_of(c)
+        if m in (CW, CCW) and UP not in self.latched:
+            return "Blocked: roof not up -- extend until current sensing sees the top"
+        if m == DOWN and not self.pressed("ccw"):
+            return "Blocked: stepper not parked -- turn CCW (w) until the GPIO10 switch stops it"
+        return None
+
     # -- controller_handle() ---------------------------------------------------
     def handle(self, c):
         if c not in "ersABcwfd" and not c.isdigit():
@@ -277,13 +316,15 @@ class Dock:
         if c in "erAB" and self.stepper:
             self.event = "Stepper is running -- press f to stop it first"
             return
+        refusal = self.refused_by_limit(c) or self.refused_by_interlock(c)
+        if refusal:
+            self.event = refusal
+            return
+        # The stepper side of the one-motor interlock sits in the firmware's
+        # CMD_STEPPER case, after the limits and spec 007.
         if c in "cw" and self.busy():
             a, b = self.duty()
             self.event = f"Actuator is energised ({self.dir}, A={a} B={b}) -- press s first"
-            return
-        refusal = self.refused_by_limit(c)
-        if refusal:
-            self.event = refusal
             return
 
         if c in "ers":
@@ -373,6 +414,10 @@ def make_handler(dock):
             url = urlsplit(self.path)
             with dock.lock:
                 dock.tick()
+                if url.path in ("/api/status", "/api/net", "/api/scan") and \
+                        not dock.authorized("GET", url.path, url.query, self.headers):
+                    print(f"AUTH:  refused {url.path}")
+                    return self.reply(401, {"error": "unauthorized"})
                 if url.path == "/api/status":
                     dock.last_poll = time.monotonic()
                     dock.armed = True
@@ -409,6 +454,10 @@ def make_handler(dock):
             q = parse_qs(url.query, keep_blank_values=True)
             with dock.lock:
                 dock.tick()
+                if url.path in ("/api/cmd", "/api/wifi") and \
+                        not dock.authorized("POST", url.path, url.query, self.headers):
+                    print(f"AUTH:  refused {url.path}")
+                    return self.reply(401, {"error": "unauthorized"})
                 if url.path == "/api/cmd":
                     dock.last_poll = time.monotonic()
                     c = q.get("c", [""])[0]
@@ -448,9 +497,10 @@ def main():
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--pairing", action="store_true", help="open the pairing window at start")
+    ap.add_argument("--auth", action="store_true", help="require signed requests (DOCK_REQUIRE_AUTH 1)")
     args = ap.parse_args()
 
-    dock = Dock(args.pairing)
+    dock = Dock(args.pairing, args.auth)
 
     def watchdog():
         while True:
@@ -459,7 +509,8 @@ def main():
                 dock.tick()
 
     threading.Thread(target=watchdog, daemon=True).start()
-    print(f"Mock dock on http://{args.host}:{args.port}  (open API, dead-man {SESSION_TIMEOUT_MS} ms, roof starts down)")
+    api = "signed API" if args.auth else "open API"
+    print(f"Mock dock on http://{args.host}:{args.port}  ({api}, dead-man {SESSION_TIMEOUT_MS} ms, roof starts down)")
     ThreadingHTTPServer((args.host, args.port), make_handler(dock)).serve_forever()
 
 

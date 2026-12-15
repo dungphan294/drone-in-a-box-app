@@ -1,5 +1,6 @@
 package com.dronebox.app
 
+import com.dronebox.app.ble.DockNotBonded
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -122,11 +123,16 @@ class DockSession(
                 noteEvent(status.event)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: DockNotBonded) {
+                // Bluetooth only: the key is right, the bond is gone. The link
+                // has stopped writing, so the dock stops the motors by itself.
+                _state.update { it.copy(link = LinkState.Lost) }
+                note(e.describe())
             } catch (e: DockUnauthorized) {
                 _state.update { it.copy(link = LinkState.Lost) }
                 note(
                     if (_state.value.signed) "Refused: wrong key, or the dock was erased. Pair again."
-                    else "The dock requires a signed request. Disconnect and pair to get its key."
+                    else "The dock now asks for its key. Disconnect, then pair on the Connect screen."
                 )
             } catch (e: Throwable) {
                 // One missed poll proves nothing -- a hotspot glitches, a
@@ -157,6 +163,8 @@ class DockSession(
                 noteEvent(status.event)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: DockNotBonded) {
+                note(e.describe())                  // a STOP still went out
             } catch (e: DockUnauthorized) {
                 note("Refused: ${e.message}")
             } catch (e: DockRefused) {

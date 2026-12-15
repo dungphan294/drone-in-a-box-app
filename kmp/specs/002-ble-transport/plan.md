@@ -170,3 +170,11 @@ interface DockKeys { fun load(id: String): ByteArray?; fun save(id: String, key:
   kept the bond, stalled the link after every dock reboot. The firmware now
   answers `0x80` (its spec 005, FR-8); `AttError.isAuth` accepts it and keeps
   `0x05` for older firmware.
+- **Status needs a bond (2026-12-15, firmware 006).** The dock now answers a
+  status read on an encrypted link with no bond with ATT `0x02`, but still
+  accepts signed writes there. Treated as a missed tick, the app would keep
+  the dead-man held and run commands while showing "Lost contact". The link
+  now latches `DockNotBonded` (a `DockUnauthorized`) on the first refused
+  status read and writes nothing more except STOP (FR-16). The latch lives in
+  the link, so a new pairing, which builds a new link, clears it.
+  `DockUnauthorized` became `open` for this.

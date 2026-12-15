@@ -12,6 +12,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.sync.withLock
 
+/**
+ * The dock refused a status read on an encrypted link: it holds no bond for
+ * this phone (firmware spec 006, FR-2). Signed writes would still be accepted
+ * -- the key is right -- so the link stops writing: no heartbeat holds the
+ * dead-man, and no command runs that the operator cannot see. STOP still goes.
+ */
+class DockNotBonded : DockUnauthorized(
+    "The dock no longer has a bond for this phone, so it will not show status. " +
+        "Press BOOT on the dock, then Pair again.",
+)
+
 /** The last nonce the dock accepted from this app, per dock. Not a secret. */
 interface NonceStore {
     fun load(): Long?
@@ -46,13 +57,16 @@ class BleDockLink(
     /** Where the next nonce comes from; outlives each call, so a probe cut short resumes. */
     private val cursor = NonceCursor(nonces.load())
 
+    /** Set by the first refused status read; only a new pairing (a new link) clears it. */
+    private var notBonded = false
+
     override suspend fun status(): DockStatus {
         signed(DockGatt.COMMAND) { heartbeat(it) }
         return readStatus()
     }
 
     override suspend fun send(command: Char): DockStatus {
-        signed(DockGatt.COMMAND) { DockGatt.commandFrame(key, command, it) }
+        signed(DockGatt.COMMAND, stop = command == STOP) { DockGatt.commandFrame(key, command, it) }
         return readStatus()
     }
 
@@ -76,12 +90,25 @@ class BleDockLink(
     private suspend fun readStatus(): DockStatus {
         repeat(STATUS_TRIES - 1) {
             try {
-                return decode(port.read(DockGatt.STATUS))
+                return decode(readStatusBytes())
             } catch (_: SerializationException) {
                 // torn; read again
             }
         }
-        return decode(port.read(DockGatt.STATUS))
+        return decode(readStatusBytes())
+    }
+
+    /**
+     * ATT 0x02 on status means the link is encrypted but the dock holds no
+     * bond for it (firmware 006, FR-2): not a missed tick, and it does not
+     * clear by itself. Before the link is encrypted the dock answers 0x05 or
+     * 0x0F instead, which the phone handles by encrypting.
+     */
+    private suspend fun readStatusBytes(): ByteArray = try {
+        port.read(DockGatt.STATUS)
+    } catch (_: BleReadRefused) {
+        notBonded = true
+        throw DockNotBonded()
     }
 
     private fun decode(bytes: ByteArray): DockStatus =
@@ -95,8 +122,13 @@ class BleDockLink(
      * tries higher (see [NonceCursor]). The refused writes did nothing; the
      * accepted one acts once.
      */
-    private suspend fun signed(characteristic: String, frame: (Long) -> ByteArray) = lock.withLock {
+    private suspend fun signed(
+        characteristic: String,
+        stop: Boolean = false,
+        frame: (Long) -> ByteArray,
+    ) = lock.withLock {
         if (cursor.gaveUp) throw DockUnauthorized(REFUSED)
+        if (notBonded && !stop) throw DockNotBonded()
         port.connect()
         while (true) {
             val n = cursor.next()
@@ -120,6 +152,9 @@ class BleDockLink(
     companion object {
         /** A byte the dock's command parser ignores: the write pets the dead-man and changes nothing. */
         const val HEARTBEAT = '\u0000'
+
+        /** The one command still written once the dock has refused status: stopping is always safe. */
+        const val STOP = 's'
 
         const val STATUS_TRIES = 2
 

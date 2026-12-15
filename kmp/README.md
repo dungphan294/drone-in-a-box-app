@@ -31,8 +31,29 @@ the interlock (actuator *or* stepper, never both). That is advisory. The dock
 decides, and STOP is never disabled. The rules are in
 `client/.../DockControls.kt` and are unit tested. The spec is in
 [`specs/001-limits-and-current-sense`](specs/001-limits-and-current-sense/spec.md).
-* **Connect**: Wi-Fi (an address, optional key) or Bluetooth (paired docks,
-  and Find docks to pair a new one). The choice is remembered.
+
+**Open and close safely.** Two more rules keep the stepper and the roof out
+of each other's way ([`specs/004-open-close-interlock`](specs/004-open-close-interlock/spec.md),
+with the state diagram and the table of live buttons):
+
+* CW and CCW work only with the roof at the top, as the dock's current
+  sensing detected it. While the roof is down, moving or stopped part way,
+  they are greyed: "Open the roof fully first".
+* Retract works only while the stepper is parked at its counter-clockwise
+  switch (GPIO10). Otherwise: "Park the stepper first".
+* Before the first status, only Extend and STOP are offered.
+
+Dock firmware spec 007 enforces the same rules for every client and keeps
+"roof up" across a reboot, so a reboot with the stepper out cannot lock the
+box. On older firmware these buttons are the only guard.
+* **Connect**: Wi-Fi (an address) or Bluetooth (paired docks, and Find docks
+  to pair a new one). The choice is remembered. Over Wi-Fi there is no key
+  field: the dock's HTTP signing is off in the current firmware. If a dock
+  refuses a request (signing back on, or a key it no longer accepts), Connect
+  stays on the screen and shows the device key panel: press BOOT, join the
+  dock's own Wi-Fi, tap Pair; or enter the key from the serial console (`K`).
+  The key is kept in memory while the app runs
+  ([`specs/003-wifi-key-on-demand`](specs/003-wifi-key-on-demand/spec.md)).
 * **Settings** (gear, top right): connection details and Disconnect, Dock Wi-Fi
   (scan and join; over Bluetooth, join only), motor readings with the decay toggle, and Appearance
   (System, Light or Dark, remembered between launches). STOP stays pinned here
@@ -81,7 +102,10 @@ python3 tools/mock_dock.py
 
 It simulates the mechanism, so the ends come by themselves: the roof starts at
 its down switch, takes 9 s to go up and stops on the current drop, and the
-stepper has a switch at each end. To reach other states:
+stepper starts parked at its CCW switch, with a switch at each end. It applies
+the open/close interlock like firmware 007. `--auth` makes it require signed
+requests (with `--pairing`, `/api/pair` hands out its key) to try the Wi-Fi key
+panel. To reach other states:
 
 ```bash
 curl -X POST "localhost:8000/mock/press?sw=cw"     # hold a switch: actuator, ccw or cw
@@ -142,13 +166,19 @@ How it works, briefly:
 * Status is read, not taken from notifications. The dock only notifies after
   a command, and cuts the notification at the MTU.
 
-Known limits, each a candidate firmware change:
+* The dock bonds a phone only while its pairing window is open, shows status
+  only to a bonded phone, and drops a link that sends no signed write for
+  10 s (dock firmware spec 006). If the dock answers a status read with
+  "not permitted", it no longer has a bond for this phone: the app stops
+  writing (STOP still goes) and asks for BOOT and Pair again.
 
-* Each heartbeat prints `BLE: ignored byte 0x00` on the dock's console and
-  moves the nonce mark, so NVS commits about every 100 s while connected.
-* The status JSON is longer than one packet, and the dock renders it afresh
-  for each piece. A read can mix two moments. The app re-reads when the result
-  does not parse.
+Known limits:
+
+* Each heartbeat moves the nonce mark, so NVS commits about every 100 s
+  while connected.
+* The status JSON is longer than one packet. Older dock firmware rendered it
+  afresh for each piece, so a read could mix two moments; firmware spec 005
+  serves one snapshot. The app still re-reads when the result does not parse.
 * A refused signature comes back as ATT `0x80`, an application error (dock
   firmware spec 005). Older firmware answered `0x05` "insufficient
   authentication", which made iOS start a pairing on every refusal and

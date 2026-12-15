@@ -32,3 +32,6 @@
 
 - [x] **T10: Accept ATT 0x80 as a refused write** (FR-8 amended, AC-8)
       `AttError.SIGNED_WRITE_REFUSED = 0x80` in `isAuth`, keeping `0x05` and `137`. Test from an Android status and an iOS error description. Matches firmware spec 005, FR-8.
+
+- [x] **T11: No bond on the dock's side** (FR-16, AC-9)
+      `DockNotBonded` latched on a status read refused with `0x02`; only STOP is written after it. Session shows BOOT + Pair again. Spec table updated for firmware 006 (bond only in the window, status only to a bonded link, 10 s idle drop).

@@ -59,12 +59,12 @@ private fun suggestions(): List<Pair<String, String>> = buildList {
     add("Same network" to "dock.local")
 }
 
-/** A blank key is valid: it means "the open bench API", which is what the firmware runs today. */
+/** A blank key is valid: it means "unsigned", which is all a dock with signing off needs. */
 internal fun keyProblem(key: String): String? {
     val k = key.trim()
     if (k.isEmpty()) return null
     if (k.length != 64 || !k.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
-        return "A device key is 64 hex characters. Leave it blank while the dock's auth is off."
+        return "A device key is 64 hex characters."
     }
     return null
 }
@@ -82,17 +82,38 @@ fun ConnectScreen(
     }
     var host by remember { mutableStateOf(initialHost) }
     var key by remember { mutableStateOf(initialKey) }
-    var showKey by remember { mutableStateOf(initialKey.isNotBlank()) }
+    // The key panel is shown only once the dock has refused a request (spec 003).
+    var keyPrompt by remember { mutableStateOf<KeyPrompt?>(null) }
+    var manualKey by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var pairing by remember { mutableStateOf(false) }
+    var probing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun connect() {
+        if (probing) return
         problem = when {
             host.isBlank() -> "Enter the dock's address."
             else -> keyProblem(key)
         }
-        if (problem == null) onConnect(host.trim(), key.trim())
+        if (problem != null) return
+        val h = host.trim()
+        val k = key.trim()
+        probing = true
+        scope.launch {
+            val client = dockClient(k, h)
+            val outcome = try {
+                probeDock(client)
+            } finally {
+                client.close()
+                probing = false
+            }
+            val step = wifiConnectStep(outcome, keyHeld = k.isNotEmpty())
+            if (step.clearKey) key = ""
+            keyPrompt = step.prompt
+            if (step.prompt != null) problem = null
+            if (step.openSession) onConnect(h, k)
+        }
     }
 
     fun pair() {
@@ -103,7 +124,7 @@ fun ConnectScreen(
             val client = dockClient("", host.trim())
             try {
                 key = client.pair()
-                problem = "Paired. The key is held in memory for this session only."
+                problem = "Paired. Tap Connect. The key is held in memory while the app runs."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DockRefused) {
@@ -193,26 +214,14 @@ fun ConnectScreen(
                 }
             }
 
-            Panel(
-                "Device key",
-                trailing = {
-                    Chip(if (showKey) "Hide" else "Optional", selected = showKey) { showKey = !showKey }
-                },
-            ) {
-                Text(
-                    "The dock's request signing is switched off on the current firmware, so no key is needed. " +
-                        "Once it is back on, press BOOT on the dock and pair within 60 s.",
-                    color = Dock.Dim, fontSize = 13.sp, lineHeight = 18.sp,
-                )
-                if (showKey) {
-                    DockField(
-                        value = key,
-                        onValueChange = { key = it; problem = null },
-                        label = "64-character hex key",
-                        placeholder = "blank = unsigned",
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                    )
+            keyPrompt?.let { prompt ->
+                Panel(
+                    "Device key",
+                    trailing = {
+                        Chip("Enter key manually", selected = manualKey) { manualKey = !manualKey }
+                    },
+                ) {
+                    Text(prompt.text, color = Dock.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                     ActionButton(
                         if (pairing) "Pairing…" else "Pair with the dock",
                         onClick = ::pair,
@@ -222,10 +231,27 @@ fun ConnectScreen(
                     )
                 }
             }
+            if (keyPrompt != null && manualKey) {
+                Panel("Key from the serial console (K)") {
+                    DockField(
+                        value = key,
+                        onValueChange = { key = it; problem = null },
+                        label = "64-character hex key",
+                        placeholder = "blank = unsigned",
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    )
+                }
+            }
 
             problem?.let { ProblemNote(it, ok = it.startsWith("Paired")) }
 
-            ActionButton("Connect", onClick = ::connect, modifier = Modifier.fillMaxWidth().height(56.dp))
+            ActionButton(
+                if (probing) "Connecting…" else "Connect",
+                onClick = ::connect,
+                enabled = !probing,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            )
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(Dock.Warn))

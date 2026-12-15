@@ -86,7 +86,7 @@ data class DockNetwork(
     }
 }
 
-class DockUnauthorized(message: String) : Exception(message)
+open class DockUnauthorized(message: String) : Exception(message)
 
 /** How every transport decodes the dock's JSON: tolerant of fields this build does not know. */
 internal val dockJson = Json { ignoreUnknownKeys = true }

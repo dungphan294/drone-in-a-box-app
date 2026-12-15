@@ -2,7 +2,7 @@
 
 **Status:** Implemented. Unit-tested on JVM, iOS simulator, JS and wasm; bench check (AC-7) pending.
 **Created:** 2026-12-14
-**Firmware reference:** `drone-in-a-box/firmware/drone_box` at `cd4adef`, `components/ble_link/ble_link.c`.
+**Firmware reference:** `drone-in-a-box/firmware/drone_box` at `cd4adef`, `components/ble_link/ble_link.c`. Rechecked 2026-12-15 against firmware specs 005 (`3cd09da`) and 006 BLE hardening (working tree): frames the app signs verify in the firmware's `auth.c`.
 **Closes:** firmware spec 001, tasks T19 and T24 (the "KMP BLE transport and `DockBle` actuals" left open).
 
 ## Problem statement
@@ -30,6 +30,9 @@ The transport itself was never written.
 | **Only an authorised write pets the dead-man.** Reading status does not | While connected, the app must send a signed write at least every 1.5 s. The only side-effect-free payload is an ignored byte (`0x00`) |
 | Status `…5e05`: read (long read) and notify. Notify is sent **only after a command write**, never on a limit stop, and is cut to MTU − 3 = 253 B, while the JSON is ~360–540 B | The app reads status; it cannot rely on notify |
 | Two connections at most; disconnect does not disarm the dead-man | Losing BLE mid-move stops the motor ~1.5 s later, which is the right outcome |
+| A bond is stored only while the pairing window is open (firmware 006, FR-1) | Pairing must happen after BOOT, which FR-5 already asks for |
+| Status is read only by a **bonded** link; an encrypted link with no bond gets ATT `0x02` (006, FR-2). Signed writes are not gated on the bond | A refused status read means "no bond", not a missed tick (FR-16) |
+| A link with no authorised write for 10 s is dropped, unless the window is open (006, FR-4) | The 400 ms heartbeat keeps it; in the background the dock drops it and FR-12 reconnects |
 
 ## User scenarios
 
@@ -101,6 +104,8 @@ The transport itself was never written.
 14. FR-14: Bluetooth works on Android and iOS. Desktop (JVM) and other browser builds show the Bluetooth option as unavailable rather than failing.
 15. FR-15: Android asks for `BLUETOOTH_SCAN` (with `neverForLocation`) and `BLUETOOTH_CONNECT` at launch, alongside the local-network permission it already asks for. Android 8–11 needs the legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` and fine location to scan instead. iOS declares `NSBluetoothAlwaysUsageDescription`.
 
+16. FR-16: A status read refused with ATT `0x02` means the dock holds no bond for this phone (firmware 006, FR-2). The link then stops writing (no heartbeat, command or provision), except STOP, and the session shows Lost with "Press BOOT on the dock, then Pair again". The key is right, so the dock would still accept the writes; going quiet is what lets the dead-man stop the motors rather than run them unseen.
+
 ## Acceptance criteria
 
 - [x] AC-1: Unit tests: the frames the BLE transport writes match `DockGatt`'s, byte for byte, for a command, a heartbeat and a provision. The firmware's existing 41-byte vector is reused.
@@ -118,12 +123,14 @@ The transport itself was never written.
 - [x] AC-5: Android and iOS builds compile with the BLE transport. Desktop, js and wasm compile and show Bluetooth as unavailable.
 - [x] AC-6: The key store round-trips a key per dock and forgets it. This is a unit test on the in-memory fake, plus a manual check on each platform. *(The unit part passes. The Keystore and Keychain stores compile and link, but have not been run on a device: that is part of AC-7.)*
 - [x] AC-8 *Fails against the old `isAuth`; client 42/42 (JVM, iOS simulator), shared 16/16. Bench 2026-12-14, iPhone with dock firmware spec 005: dock rebooted with the app open, one refused write, no pairing prompt, back to Live by itself.* Unit test: ATT `0x80` is classified as a refused write, from an Android status and from an iOS `CBATTErrorDomain Code=128` error, and `0x05` still is. Bench: reboot the dock with the app open over Bluetooth; it stays Live with no pairing prompt.
+- [x] AC-9 *(2026-12-15: client 16/16 BleDockLinkTest, shared 6/6 DockSessionLinkTest; each test fails with its half of the fix reverted.)* Unit tests: against a fake dock that refuses status with `0x02`, the link writes nothing after the refused read except STOP, and the session says BOOT and Pair again, not "wrong key". iOS `CBATTErrorDomain Code=2` classifies as a refused read.
 - [ ] AC-7: *(not run: needs a phone and a dock)* **Bench, needs the operator and a dock:** Scenarios 1–6 on an Android phone, and 1–4 on an iPhone. Firmware cases B13–B18 pass driven from the app instead of nRF Connect.
 
 ## Edge cases & error handling
 
 - **Bluetooth off / permission denied:** a clear message with the system setting to change; never a silent empty list.
 - **Bond lost on one side** (dock erased, or the phone forgot the device): an encrypted read fails. The app says "Forget this dock in the phone's Bluetooth settings, then pair again".
+- **Encrypted but not bonded** (the dock dropped this phone's bond, its store keeps 3, and the phone then paired again outside the window): status is refused with `0x02` while signed writes would still land. FR-16 stops writing and asks for BOOT and Pair again; with the window open the dock replaces the bond (006, FR-3).
 - **Two phones connected:** the firmware allows 2 connections and shares one nonce space. A second phone's writes move the high-water mark, the first phone's next write is refused, and FR-9's re-probe recovers it. One tick is lost, and that is acceptable.
 - **Truncated notify:** the app does not subscribe, so it never sees one.
 - **Out of range mid-move:** the dock stops (dead-man), the app shows Lost and keeps retrying.

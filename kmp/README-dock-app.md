@@ -48,6 +48,11 @@ window:
 `K` on the serial console prints the same key for bench testing; the pairing
 window is the path the product uses.
 
+Over Wi-Fi the app asks for the key only when the dock refuses a request (HTTP
+signing is compiled out today, `DOCK_REQUIRE_AUTH 0`): the Connect screen then
+offers Pair (`/api/pair`, on the dock's own access point, within the window)
+or the key typed in. See `specs/003-wifi-key-on-demand`.
+
 ## Platform work still to do
 
 The BLE transport is done: `BleDockLink` over Kable, for Android and iOS (see

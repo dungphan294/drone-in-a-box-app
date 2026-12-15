@@ -3,6 +3,7 @@ package com.dronebox.app
 import com.dronebox.app.ble.AttError
 import com.dronebox.app.ble.BleAuthRefused
 import com.dronebox.app.ble.BleDockLink
+import com.dronebox.app.ble.DockNotBonded
 import com.dronebox.app.ble.NonceCursor
 import com.dronebox.app.ble.BlePairingClosed
 import com.dronebox.app.ble.BleReadRefused
@@ -39,6 +40,7 @@ class BleDockLinkTest {
         var connects = 0
         var pairing: ByteArray? = null
         var dropNextReply = false
+        var bonded = true                                         // firmware 006 FR-2: status only to a bonded link
         var writeDelayMs = 0L
         var statusJson = """{"dir":"s","speed":100,"event":"ready"}"""
         val tornReads = ArrayDeque<String>()
@@ -48,6 +50,7 @@ class BleDockLinkTest {
         override suspend fun read(characteristic: String): ByteArray {
             if (characteristic == DockGatt.PAIRING) return pairing ?: throw BleReadRefused("ATT 0x02")
             check(characteristic == DockGatt.STATUS)
+            if (!bonded) throw BleReadRefused("ATT 0x02")
             return (tornReads.removeFirstOrNull() ?: statusJson).encodeToByteArray()
         }
 
@@ -251,6 +254,27 @@ class BleDockLinkTest {
         assertEquals(615, BleDockLink(dock, key, MemoryNonces(256)).status().currentMa)
     }
 
+    // No bond on the dock's side (FR-16, firmware 006 FR-2) ---------------
+
+    @Test
+    fun withNoBondOnTheDockTheLinkStopsWritingButStillSendsStop() = runTest {
+        // The key is right, so the dock accepts the writes; it only refuses status.
+        val dock = FakeDock(key).apply { bonded = false }
+        val link = BleDockLink(dock, key, MemoryNonces(256))
+
+        val e = assertFailsWith<DockNotBonded> { link.status() }
+        assertTrue("BOOT" in e.message.orEmpty() && "Pair again" in e.message.orEmpty())
+        assertEquals(1, dock.accepted.size, "the one heartbeat before the refused read")
+
+        assertFailsWith<DockNotBonded> { link.status() }
+        assertFailsWith<DockNotBonded> { link.send('e') }
+        assertFailsWith<DockNotBonded> { link.joinWifi("hotspot", "secret") }
+        assertEquals(1, dock.frames.size, "no heartbeat holds the dead-man, no command runs unseen")
+
+        assertFailsWith<DockNotBonded> { link.send('s') }
+        assertEquals(listOf('s'), dock.commands, "STOP still goes out")
+    }
+
     // Refusal code (FR-8 amended, AC-8) ---------------------------------------
 
     @Test
@@ -266,6 +290,7 @@ class BleDockLinkTest {
         assertTrue(classify(ios(128)) is BleAuthRefused)
         assertTrue(classify(ios(5)) is BleAuthRefused)
         assertFalse(classify(ios(2)) is BleAuthRefused)
+        assertTrue(classify(ios(2)) is BleReadRefused, "006 FR-2: status refused to a link with no bond")
     }
 
     // Pairing (FR-5) ---------------------------------------------------------

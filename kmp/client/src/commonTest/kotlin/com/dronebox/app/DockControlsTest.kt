@@ -35,6 +35,9 @@ class DockControlsTest {
 
     private val idle = DockStatus(stepperRpm = 200)
 
+    /** Roof at the top (current sensing), stepper parked at GPIO10: where the stepper may run. */
+    private val top = idle.copy(blockedUp = true, limitCcw = true)
+
     // AC-1 ---------------------------------------------------------------
 
     @Test
@@ -136,18 +139,19 @@ class DockControlsTest {
             assertEquals(WHY_AT_DOWN_SWITCH, c.retractWhy)
             assertTrue(c.extend, "the way off the switch stays open")
         }
-        val up = controls(idle.copy(blockedUp = true), frozen = false)
+        val up = controls(top, frozen = false)
         assertFalse(up.extend)
         assertEquals(WHY_ROOF_UP, up.extendWhy)
         assertTrue(up.retract)
 
-        for (s in listOf(idle.copy(limitCw = true), idle.copy(blockedCw = true))) {
+        val out = top.copy(limitCcw = false)
+        for (s in listOf(out.copy(limitCw = true), out.copy(blockedCw = true))) {
             val c = controls(s, frozen = false)
             assertFalse(c.cw)
             assertEquals(WHY_AT_CW_SWITCH, c.cwWhy)
             assertTrue(c.ccw)
         }
-        for (s in listOf(idle.copy(limitCcw = true), idle.copy(blockedCcw = true))) {
+        for (s in listOf(top, out.copy(blockedCcw = true))) {
             val c = controls(s, frozen = false)
             assertFalse(c.ccw)
             assertEquals(WHY_AT_CCW_SWITCH, c.ccwWhy)
@@ -157,32 +161,34 @@ class DockControlsTest {
 
     @Test
     fun interlockBothWays() {
-        val stepping = controls(idle.copy(stepper = true, stepperDir = "cw"), frozen = false)
+        val stepping = controls(top.copy(stepper = true, stepperDir = "cw"), frozen = false)
         assertFalse(stepping.extend)
         assertFalse(stepping.retract)
         assertEquals(WHY_STEPPER_RUNNING, stepping.extendWhy)
         assertEquals(WHY_STEPPER_RUNNING, stepping.retractWhy)
 
+        // A moving roof is not at the top: that reason comes first (spec 004).
         val driving = controls(idle.copy(dir = "e", dutyA = 256), frozen = false)
         assertFalse(driving.cw)
         assertFalse(driving.ccw)
-        assertEquals(WHY_ACTUATOR_BUSY, driving.cwWhy)
+        assertEquals(WHY_ROOF_NOT_UP, driving.cwWhy)
 
         // A raw hold reads dir "s" but is still driving -- the duties decide.
-        val raw = controls(idle.copy(dir = "s", dutyA = 0, dutyB = 256), frozen = false)
+        val raw = controls(top.copy(dir = "s", dutyA = 0, dutyB = 256), frozen = false)
+        assertEquals(WHY_ACTUATOR_BUSY, raw.cwWhy)
         assertFalse(raw.cw)
         assertFalse(raw.ccw)
     }
 
     @Test
     fun onlyTheRunningDirectionIsHeldSoTheOtherReverses() {
-        val cw = controls(idle.copy(stepper = true, stepperDir = "cw"), frozen = false)
+        val cw = controls(top.copy(limitCcw = false, stepper = true, stepperDir = "cw"), frozen = false)
         assertFalse(cw.cw)
         assertNull(cw.cwWhy, "already turning that way needs no excuse")
         assertTrue(cw.ccw)
         assertTrue(cw.stepperOff)
 
-        val ccw = controls(idle.copy(stepper = true, stepperDir = "ccw"), frozen = false)
+        val ccw = controls(top.copy(limitCcw = false, stepper = true, stepperDir = "ccw"), frozen = false)
         assertTrue(ccw.cw)
         assertFalse(ccw.ccw)
 
@@ -201,11 +207,99 @@ class DockControlsTest {
         assertTrue(c.stop)
     }
 
+    // Open/close interlock (spec 004): one test per row of the button table ---
+
     @Test
-    fun nothingHeardYetOffersEverythingAndLetsTheDockDecide() {
+    fun unknownOffersOnlyExtendAndStop() {
         val c = controls(null, frozen = false)
-        assertTrue(c.extend && c.retract && c.cw && c.ccw && c.speed && c.stop)
-        assertFalse(c.stepperOff)
+        assertTrue(c.extend && c.speed && c.stop)
+        assertFalse(c.retract || c.cw || c.ccw || c.stepperOff)
+        assertEquals(WHY_NO_STATUS, c.retractWhy)
+        assertEquals(WHY_NO_STATUS, c.cwWhy)
+    }
+
+    @Test
+    fun closedOffersOnlyExtend() {
+        val c = controls(idle.copy(limitActuator = true, limitCcw = true), frozen = false)
+        assertTrue(c.extend)
+        assertFalse(c.retract)
+        assertEquals(WHY_AT_DOWN_SWITCH, c.retractWhy)
+        assertFalse(c.cw || c.ccw)
+        assertEquals(WHY_ROOF_NOT_UP, c.cwWhy)
+        assertEquals(WHY_ROOF_NOT_UP, c.ccwWhy)
+    }
+
+    @Test
+    fun openingLocksTheStepperAndReversesOnlyIfParked() {
+        val parked = controls(idle.copy(dir = "e", dutyA = 256, limitCcw = true), frozen = false)
+        assertFalse(parked.cw || parked.ccw)
+        assertEquals(WHY_ROOF_NOT_UP, parked.ccwWhy)
+        assertTrue(parked.retract, "reversal with the stepper parked")
+
+        val out = controls(idle.copy(dir = "e", dutyA = 256), frozen = false)
+        assertFalse(out.retract)
+        assertEquals(WHY_STEPPER_NOT_PARKED, out.retractWhy)
+    }
+
+    @Test
+    fun openAndParkedOffersRetractAndClockwise() {
+        val c = controls(top.copy(blockedCcw = true), frozen = false)
+        assertFalse(c.extend)
+        assertEquals(WHY_ROOF_UP, c.extendWhy)
+        assertTrue(c.retract)
+        assertTrue(c.cw)
+        assertFalse(c.ccw)
+        assertEquals(WHY_AT_CCW_SWITCH, c.ccwWhy)
+    }
+
+    @Test
+    fun stepperTurningHoldsTheRoof() {
+        val c = controls(top.copy(limitCcw = false, stepper = true, stepperDir = "cw"), frozen = false)
+        assertFalse(c.extend || c.retract)
+        assertEquals(WHY_STEPPER_RUNNING, c.retractWhy)
+        assertFalse(c.cw)
+        assertTrue(c.ccw, "the other way, to park")
+        assertTrue(c.stepperOff)
+    }
+
+    @Test
+    fun openWithTheStepperOutCannotClose() {
+        val c = controls(top.copy(limitCcw = false), frozen = false)
+        assertFalse(c.retract)
+        assertEquals(WHY_STEPPER_NOT_PARKED, c.retractWhy)
+        assertTrue(c.cw && c.ccw)
+        assertFalse(c.extend)
+    }
+
+    @Test
+    fun closingLocksTheStepperAndCanReverse() {
+        val c = controls(idle.copy(dir = "r", dutyB = 256, limitCcw = true), frozen = false)
+        assertTrue(c.extend)
+        assertFalse(c.cw || c.ccw)
+        assertEquals(WHY_ROOF_NOT_UP, c.cwWhy)
+    }
+
+    @Test
+    fun betweenOrAfterATimerStopTheStepperStaysLocked() {
+        // Stopped half way, or the up-timer stopped the drive: not at the top.
+        for (event in listOf("Direction: s", "Up: auto-stop after 12000 ms -- roof assumed up, actuator stopped")) {
+            val parked = controls(idle.copy(limitCcw = true, event = event), frozen = false)
+            assertTrue(parked.extend && parked.retract)
+            assertFalse(parked.cw || parked.ccw)
+            val out = controls(idle.copy(event = event), frozen = false)
+            assertFalse(out.retract)
+            assertEquals(WHY_STEPPER_NOT_PARKED, out.retractWhy)
+        }
+    }
+
+    @Test
+    fun faultBehavesLikeBetween() {
+        val fault = idle.copy(event = "Driver fault (IS high) -- actuator stopped")
+        assertEquals(RoofState.Fault, fault.roofState())
+        val c = controls(fault.copy(limitCcw = true), frozen = false)
+        assertTrue(c.extend && c.retract)
+        assertFalse(c.cw || c.ccw)
+        assertFalse(controls(fault, frozen = false).retract)
     }
 
     @Test

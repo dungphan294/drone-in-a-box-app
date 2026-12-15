@@ -1,5 +1,6 @@
 package com.dronebox.app
 
+import com.dronebox.app.ble.DockNotBonded
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
@@ -24,6 +25,7 @@ class DockSessionLinkTest {
         var scans = 0
         var hang = false
         var refuse = false
+        var notBonded = false
         val sent = mutableListOf<Char>()
         var gate: CompletableDeferred<Unit>? = null
 
@@ -31,6 +33,7 @@ class DockSessionLinkTest {
             ticks++
             if (hang) awaitCancellation()
             if (refuse) throw DockUnauthorized("refused")
+            if (notBonded) throw DockNotBonded()
             return DockStatus(event = "ready")
         }
 
@@ -101,6 +104,18 @@ class DockSessionLinkTest {
         runCurrent()
         assertEquals(LinkState.Lost, s.state.value.link)
         assertTrue("Pair again" in s.state.value.message)
+    }
+
+    @Test
+    fun aDockWithNoBondForThePhoneSaysPressBootAndPairAgain() = runTest {
+        val link = FakeLink().apply { notBonded = true }
+        val s = session(link)
+        s.start()
+        runCurrent()
+        assertEquals(LinkState.Lost, s.state.value.link)
+        val message = s.state.value.message
+        assertTrue("BOOT" in message && "Pair again" in message, message)
+        assertFalse("wrong key" in message, "the key is right; the bond is what is missing")
     }
 
     @Test
